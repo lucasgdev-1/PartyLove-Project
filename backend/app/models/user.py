@@ -1,0 +1,25 @@
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+
+class User(Base):
+    """Entidade representativa dos usuários cadastrados ou convidados no sistema."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(50), unique=True, nullable=False, index=True)
+    avatar_url = Column(String(255), nullable=True)
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    hosted_rooms = relationship("Room", back_populates="host", cascade="all, delete-orphan")
+    room_memberships = relationship("RoomParticipant", back_populates="user", cascade="all, delete-orphan")
+    chat_messages = relationship("ChatMessage", back_populates="user", cascade="all, delete-orphan")
+
+    def __repr__(self) -> str:
+        return f"<User(id={self.id}, username='{self.username}')>"

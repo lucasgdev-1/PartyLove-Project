@@ -1,0 +1,1 @@
+"""Namespace dos roteadores REST da API Watch Party."""

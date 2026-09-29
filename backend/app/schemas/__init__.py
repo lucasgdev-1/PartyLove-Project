@@ -1,0 +1,1 @@
+"""Namespace dos schemas Pydantic de validação de entrada e saída da API."""

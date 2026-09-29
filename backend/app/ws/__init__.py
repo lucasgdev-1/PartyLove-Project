@@ -1,0 +1,1 @@
+"""Namespace dos manipuladores de canais de comunicação bidirecional via WebSocket."""
