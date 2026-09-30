@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import init_db
 from app.api.rooms import router as rooms_router
+from app.ws.rooms import ws_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(rooms_router)
+    application.include_router(ws_router)
 
     @application.get("/", tags=["Healthcheck"])
     async def root_healthcheck() -> Dict[str, Any]:

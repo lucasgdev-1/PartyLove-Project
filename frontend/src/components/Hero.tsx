@@ -27,9 +27,9 @@ export default function Hero() {
             <Play className="h-4 w-4" fill="currentColor" />
             Criar uma sala
           </Link>
-          <Link to="/join" className="btn-secondary">
-            <Users className="h-4 w-4" />
-            Entrar com código
+          <Link to="/join" className="btn-ghost-hero">
+            <Users className="h-4 w-4 text-fuchsia-300" />
+            <span className="btn-ghost-text">Entrar com código</span>
           </Link>
         </div>
 

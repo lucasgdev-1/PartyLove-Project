@@ -4,9 +4,9 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    """Configurações globais tipadas da aplicação Watch Party."""
+    """Configurações globais tipadas da aplicação LoveParty."""
 
-    APP_NAME: str = "Watch Party API"
+    APP_NAME: str = "LoveParty API"
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
 

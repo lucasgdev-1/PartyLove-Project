@@ -10,12 +10,12 @@ export default function Footer() {
             <Play className="h-3.5 w-3.5 text-white" fill="currentColor" />
           </span>
           <span className="font-display text-lg font-bold">
-            Party<span className="text-gradient">Love</span>
+            Love<span className="text-gradient">Party</span>
           </span>
         </Link>
 
         <p className="text-sm text-white/40">
-          © {new Date().getFullYear()} PartyLove. Assista junto, sinta junto.
+          © {new Date().getFullYear()} LoveParty. Assista junto, sinta junto.
         </p>
 
         <nav className="flex gap-5 text-sm text-white/50">

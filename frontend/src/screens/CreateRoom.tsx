@@ -5,6 +5,8 @@ import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import { createRoom, Room } from '../services/api'
 
+const USERNAME_KEY = 'loveparty_username'
+
 export default function CreateRoom() {
   const navigate = useNavigate()
   const [name, setName] = useState('')
@@ -21,6 +23,7 @@ export default function CreateRoom() {
     setLoading(true)
     try {
       const room = await createRoom({ name, host_name: hostName, is_private: isPrivate })
+      localStorage.setItem(USERNAME_KEY, hostName.trim())
       setCreated(room)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível criar a sala')

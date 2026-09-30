@@ -5,6 +5,9 @@ from sqlalchemy.orm import Session
 from app.models import User, Room, RoomParticipant, PlaybackState
 from app.schemas.room import RoomCreate
 
+class RoomNotFoundError(Exception):
+    """Levantada quando o código informado não corresponde a nenhuma sala."""
+
 def _generate_room_code(db: Session, length: int = 6) -> str:
     """Gera um código de sala único e legível (letras e números, sem ambíguos)."""
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # sem 0, O, 1, I
@@ -63,3 +66,33 @@ def get_room_by_code(db: Session, code: str) -> Room | None:
         .filter(Room.code == code.upper().strip())
         .first()
     )
+
+def join_room(db: Session, code: str, guest_name: str) -> Room:
+    """Adiciona um usuário como participante (guest) de uma sala existente.
+
+    Idempotente: se o usuário já participa da sala, não duplica o registro.
+    """
+    room = get_room_by_code(db, code)
+    if not room:
+        raise RoomNotFoundError(f"Sala com código '{code}' não encontrada")
+
+    user = _get_or_create_user(db, guest_name.strip())
+
+    existing = (
+        db.query(RoomParticipant)
+        .filter(
+            RoomParticipant.room_id == room.id,
+            RoomParticipant.user_id == user.id,
+        )
+        .first()
+    )
+    if not existing:
+        participant = RoomParticipant(
+            room_id=room.id,
+            user_id=user.id,
+            role="guest",
+        )
+        db.add(participant)
+        db.commit()
+        db.refresh(room)
+    return room

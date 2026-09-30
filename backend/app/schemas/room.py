@@ -9,6 +9,11 @@ class RoomCreate(BaseModel):
     host_name: str = Field(..., min_length=1, max_length=50, description="Nome do anfitrião")
     is_private: bool = Field(default=False, description="Se a sala é privada")
 
+class RoomJoin(BaseModel):
+    """Payload para entrada de um convidado em uma sala existente."""
+
+    guest_name: str = Field(..., min_length=1, max_length=50, description="Nome do participante")
+
 class RoomParticipantOut(BaseModel):
     """Representação de um participante na resposta."""
 

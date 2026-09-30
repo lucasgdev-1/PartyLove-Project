@@ -23,14 +23,6 @@ export interface CreateRoomPayload {
   is_private: boolean
 }
 
-async function handle<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new Error((body as { detail?: string }).detail || 'Erro na requisição')
-  }
-  return res.json() as Promise<T>
-}
-
 export async function createRoom(payload: CreateRoomPayload): Promise<Room> {
   const res = await fetch(`${API_BASE}/rooms`, {
     method: 'POST',
@@ -43,4 +35,21 @@ export async function createRoom(payload: CreateRoomPayload): Promise<Room> {
 export async function getRoom(code: string): Promise<Room> {
   const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}`)
   return handle<Room>(res)
+}
+
+export async function joinRoom(code: string, guestName: string): Promise<Room> {
+  const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ guest_name: guestName }),
+  })
+  return handle<Room>(res)
+}
+
+async function handle<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error((body as { detail?: string }).detail || 'Erro na requisição')
+  }
+  return res.json() as Promise<T>
 }
