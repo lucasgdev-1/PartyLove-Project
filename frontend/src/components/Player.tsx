@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 const SOURCES = [
+  // ~52s — trailer do Sintel (servidor da W3C, confiável) p/ testar sincronização
+  'https://media.w3.org/2010/05/sintel/trailer.mp4',
+  // Fallback 1 — Big Buck Bunny (Google, funciona na maioria das redes)
   'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+  // Fallback 2 — vídeo curto (w3schools) — o que já funcionava aí antes
   'https://www.w3schools.com/html/mov_bbb.mp4',
 ]
 
@@ -102,7 +106,8 @@ export default function Player({
         break
       }
       case 'player_sync': {
-        if (video.paused) return
+        // Convergência: o heartbeat de quem está tocando também corrige
+        // quem está pausado (ex.: player recarregado com autoplay bloqueado).
         if (event.playing !== true) return
         const target = event.position ?? 0
         if (Math.abs(video.currentTime - target) > SEEK_TOLERANCE) {
@@ -130,19 +135,10 @@ export default function Player({
     const target = Number(initialPlayback.position) || 0
     const playing = initialPlayback.playing === true
 
-    console.log('[DEBUG] Restaurando:', target, 's, playing =', playing)
-
     const applyRestore = () => {
       if (target > 0) {
         armEcho('seek')
         video.currentTime = target
-        console.log(
-          `[DEBUG] Restaurado em ${target.toFixed(1)}s — ${
-            playing ? 'tentando tocar' : 'pausado'
-          }`,
-        )
-      } else {
-        console.log('[DEBUG] Sem posição salva — início (0:00)')
       }
       if (playing) {
         armEcho('play')
@@ -182,8 +178,7 @@ export default function Player({
   }, [initialPlayback])
 
   // ── Eventos locais ───────────────────────────────────────────
-  // Em modo somente-assistir (readOnly), o convidado NÃO envia
-  // play/pause/seek — ele apenas recebe e segue o que o host faz.
+  // Convidado (readOnly) NÃO envia play/pause/seek — só recebe.
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
@@ -219,9 +214,10 @@ export default function Player({
     }
   }, [send, sourceIndex, readOnly])
 
-  // ── Heartbeat: só de quem está tocando (convidado não envia) ─
+  // ── Heartbeat de posição ─────────────────────────────────────
+  // TODOS enviam (inclusive convidado/readOnly): apenas um relatório de
+  // posição — mantém o estado da sala atualizado mesmo com o anfitrião fora.
   useEffect(() => {
-    if (readOnly) return
     const interval = window.setInterval(() => {
       const video = videoRef.current
       if (!video || video.paused) return

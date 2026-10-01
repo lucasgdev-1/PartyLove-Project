@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Dict, Set, Tuple
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
@@ -72,14 +73,85 @@ class ConnectionManager:
 # Instância única compartilhada por toda a aplicação
 manager = ConnectionManager()
 
-# Tipos de evento que um CONVIDADO NÃO pode enviar (controle de reprodução e chat)
+# Eventos de CONTROLE que o convidado NÃO pode enviar (play/pause/seek e chat).
+# `player_sync` (heartbeat de posição) fica DE FORA: ele não controla nada e
+# mantém o estado da sala atualizado mesmo quando o anfitrião está fora.
 GUEST_FORBIDDEN_TYPES = {
     "player_play",
     "player_pause",
     "player_seek",
-    "player_sync",
     "chat_message",
 }
+
+# ── Estado de reprodução por sala (em memória) ─────────────────
+# code -> {"position": float, "playing": bool, "updated_at": datetime}
+_playback_state: Dict[str, dict] = {}
+
+# Tolerância do anti-puxão: eventos com posição MAIS ATRÁS que isso (em relação
+# ao estado recente do grupo) são ajustados para a posição atual antes de repassar.
+CLAMP_TOLERANCE_SECONDS = 1.5
+# Janela em que o estado é considerado "recente" (alguém tocando agora).
+FRESH_STATE_SECONDS = 5.0
+
+
+def _get_playback(room_code: str) -> dict:
+    """Retorna o estado de reprodução atual da sala (posição e playing)."""
+    entry = _playback_state.get(room_code)
+    if not entry:
+        return {"position": 0, "playing": False}
+    return {"position": entry["position"], "playing": entry["playing"]}
+
+
+def _update_playback(room_code: str, msg_type: str, data: dict) -> None:
+    """Atualiza o estado de reprodução da sala conforme o evento recebido."""
+    position = float(data.get("position") or 0)
+
+    if msg_type == "player_play":
+        playing = True
+    elif msg_type == "player_pause":
+        playing = False
+    elif msg_type == "player_seek":
+        # Seek não muda play/pause — preserva o estado atual
+        current = _get_playback(room_code)
+        playing = current["playing"]
+    else:  # player_sync (heartbeat)
+        playing = bool(data.get("playing", True))
+
+    _playback_state[room_code] = {
+        "position": position,
+        "playing": playing,
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+
+def _clamp_stale_position(room_code: str, data: dict) -> dict:
+    """ANTI-PUXÃO-PARA-TRÁS.
+
+    Se um cliente enviar play/heartbeat com posição bem ATRÁS do estado atual
+    (e esse estado for recente = alguém tocando agora), ajusta a posição para
+    a posição atual do grupo. Assim, um cliente que recarregou (F5) com uma
+    posição velha NÃO consegue arrastar os outros de volta.
+    """
+    current = _playback_state.get(room_code)
+    if not current:
+        return data
+
+    age = (datetime.now(timezone.utc) - current["updated_at"]).total_seconds()
+    if age > FRESH_STATE_SECONDS:
+        return data
+
+    try:
+        sent_pos = float(data.get("position") or 0)
+    except (TypeError, ValueError):
+        return data
+
+    current_pos = current["position"]
+    if current_pos - sent_pos > CLAMP_TOLERANCE_SECONDS:
+        # Cliente está bem atrás do grupo → usa a posição atual do grupo
+        data = dict(data)
+        data["position"] = current_pos
+
+    return data
 
 
 @ws_router.websocket("/ws/rooms/{code}")
@@ -94,8 +166,10 @@ async def ws_room(
     - `username` vem como query param (?username=...).
     - Um usuário é considerado CONVIDADO quando o nome não corresponde a
       nenhuma conta cadastrada no banco.
-    - Convidados PODEM receber tudo (assistem e sentem play/pause dos outros),
-      mas NÃO podem ENVIAR eventos de controle de reprodução nem chat.
+    - Convidados PODEM receber tudo (assistem e sentem play/pause dos outros)
+      e PODEM enviar `player_sync` (heartbeat de posição) — que mantém o
+      estado da sala atualizado e NÃO é repassado aos outros. Convidados NÃO
+      podem enviar CONTROLE (play/pause/seek) nem chat.
     """
     # Detecta se é convidado: não existe conta com esse nome de usuário
     is_guest = True
@@ -108,6 +182,35 @@ async def ws_room(
 
     await manager.connect(code, websocket, username)
 
+    # ── Presença + estado de reprodução para o novo cliente ────
+    online = manager.online_usernames(code)
+    await manager.send_json(
+        websocket,
+        {
+            "type": "room_state",
+            "online": online,
+            "playback": _get_playback(code),
+        },
+    )
+
+    # ── Presença: avisa os demais que alguém entrou ────────────
+    await manager.broadcast_to_room(
+        code,
+        {"type": "user_joined", "username": username, "online": online},
+        exclude=websocket,
+    )
+
+    # ── Chat: mensagem de sistema "entrou na sala" para os demais ──
+    await manager.broadcast_to_room(
+        code,
+        {
+            "type": "chat_system",
+            "username": username,
+            "content": f"{username} entrou na sala",
+        },
+        exclude=websocket,
+    )
+
     try:
         while True:
             data = await websocket.receive_json()
@@ -117,17 +220,43 @@ async def ws_room(
             msg_type = data.get("type")
 
             # ── Regra do convidado (defesa no servidor) ──────────────
-            # Convidado não controla a reprodução nem envia chat.
-            # Ele apenas RECEBE o que os outros fazem.
             if is_guest and msg_type in GUEST_FORBIDDEN_TYPES:
                 continue
 
-            # Repassa para os demais conectados na sala (exceto o remetente)
+            # ── Mensagem de chat: enriquece com o remetente ──────────
+            # O cliente envia só {type, content}. O servidor adiciona o
+            # username (e createdAt) para que QUEM RECEBE consiga renderizar
+            # a mensagem sem quebrar (sem isso, o ChatPanel recebe username
+            # undefined e a tela fica em branco).
+            if msg_type == "chat_message":
+                data = dict(data)
+                data["username"] = username
+                data.setdefault("createdAt", datetime.now(timezone.utc).isoformat())
+
+            # ── Atualiza o estado de reprodução (com anti-puxão) ─────
+            if msg_type in ("player_play", "player_pause", "player_seek", "player_sync"):
+                # Play e heartbeat NÃO podem puxar o grupo para trás.
+                # Seek não passa por isso (busca para trás é intencional).
+                if msg_type in ("player_play", "player_sync"):
+                    data = _clamp_stale_position(code, data)
+                _update_playback(code, msg_type, data)
+
+            # ── Repasse para os demais ───────────────────────────────
+            # O player_sync de CONVIDADO atualiza o estado mas NÃO é
+            # repassado aos outros (não pode puxar ninguém).
+            if is_guest and msg_type == "player_sync":
+                continue
+
             await manager.broadcast_to_room(code, data, exclude=websocket)
 
     except WebSocketDisconnect:
         name = manager.disconnect(code, websocket)
         if name:
+            online = manager.online_usernames(code)
+            await manager.broadcast_to_room(
+                code,
+                {"type": "user_left", "username": name, "online": online},
+            )
             await manager.broadcast_to_room(
                 code,
                 {"type": "chat_system", "username": name, "content": f"{name} saiu da sala"},

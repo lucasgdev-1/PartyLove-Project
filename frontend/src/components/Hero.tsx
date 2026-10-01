@@ -29,7 +29,7 @@ export default function Hero() {
           </Link>
           <Link to="/join" className="btn-ghost-hero">
             <Users className="h-4 w-4 text-fuchsia-300" />
-            <span className="btn-ghost-text">Entrar como convidado</span>
+            <span className="btn-ghost-text">Entrar em uma sala</span>
           </Link>
         </div>
 
