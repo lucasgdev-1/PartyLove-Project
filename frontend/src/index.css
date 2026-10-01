@@ -164,3 +164,26 @@
     @apply bg-gradient-to-r from-purple-400 via-fuchsia-400 to-blue-400 bg-clip-text text-transparent;
   }
 }
+
+/* ── Barra de rolagem discreta do chat (tema escuro) ────────────── */
+.chat-scroll {
+  scrollbar-width: thin;               /* Firefox */
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent; /* Firefox */
+}
+
+.chat-scroll::-webkit-scrollbar {
+  width: 6px;                          /* fina, discreta */
+}
+
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;             /* sem trilho visível */
+}
+
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15); /* translúcida, combina com o tema */
+  border-radius: 9999px;               /* totalmente arredondada */
+}
+
+.chat-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28); /* um pouco mais visível no hover */
+}

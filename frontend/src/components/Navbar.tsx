@@ -1,7 +1,17 @@
-import { Link } from 'react-router-dom'
-import { Play, LogIn } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { Play, LogIn, UserPlus, LogOut } from 'lucide-react'
+import { isAuthenticated, getUsername, logout } from '../services/api'
 
 export default function Navbar() {
+  const navigate = useNavigate()
+  const authed = isAuthenticated()
+  const username = getUsername()
+
+  function handleLogout() {
+    logout()
+    navigate('/')
+  }
+
   return (
     <header className="sticky top-0 z-50 border-b border-white/5 bg-party-dark/80 backdrop-blur">
       <div className="container-party relative flex h-16 items-center justify-between">
@@ -23,10 +33,31 @@ export default function Navbar() {
 
         {/* Botões — direita */}
         <div className="flex items-center gap-3">
-          <Link to="/join" className="btn-ghost hidden sm:inline-flex">
-            <LogIn className="h-4 w-4 text-fuchsia-300" />
-            <span className="btn-ghost-text">Entrar</span>
-          </Link>
+          {authed ? (
+            <>
+              <Link to="/profile" className="hidden items-center gap-2 sm:flex" title="Editar perfil">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-party-gradient text-sm font-bold text-white">
+                  {username.charAt(0).toUpperCase()}
+                </span>
+                <span className="max-w-[120px] truncate text-sm text-white/70">{username}</span>
+              </Link>
+              <button onClick={handleLogout} className="btn-ghost inline-flex" title="Sair">
+                <LogOut className="h-4 w-4 text-fuchsia-300" />
+                <span className="btn-ghost-text">Sair</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className="btn-ghost hidden sm:inline-flex">
+                <LogIn className="h-4 w-4 text-fuchsia-300" />
+                <span className="btn-ghost-text">Entrar</span>
+              </Link>
+              <Link to="/register" className="btn-ghost hidden sm:inline-flex">
+                <UserPlus className="h-4 w-4 text-fuchsia-300" />
+                <span className="btn-ghost-text">Criar conta</span>
+              </Link>
+            </>
+          )}
           <Link to="/create" className="btn-primary !px-4 !py-2">
             Criar sala
           </Link>

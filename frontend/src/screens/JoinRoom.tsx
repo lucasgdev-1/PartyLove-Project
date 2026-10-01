@@ -1,18 +1,19 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Loader2, LogIn } from 'lucide-react'
+import { ArrowLeft, Loader2, LogIn, Eye, Info } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { joinRoom } from '../services/api'
+import { getUsername, isAuthenticated, joinRoom } from '../services/api'
 
 const USERNAME_KEY = 'loveparty_username'
 
 export default function JoinRoom() {
   const navigate = useNavigate()
+  const authed = isAuthenticated()
+  const accountName = getUsername()
+
   const [code, setCode] = useState('')
-  const [guestName, setGuestName] = useState(
-    () => localStorage.getItem(USERNAME_KEY) ?? '',
-  )
+  const [guestName, setGuestName] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -20,18 +21,13 @@ export default function JoinRoom() {
     e.preventDefault()
     setError('')
     setLoading(true)
-
-    const normalized = code.trim().toUpperCase()
-    const name = guestName.trim()
-
     try {
-      await joinRoom(normalized, name)
-      localStorage.setItem(USERNAME_KEY, name)
-      navigate(`/room/${normalized}`)
+      const displayName = authed ? accountName : guestName.trim()
+      const room = await joinRoom(code, displayName || 'Anônimo')
+      localStorage.setItem(USERNAME_KEY, displayName || 'Anônimo')
+      navigate(`/room/${room.code}`)
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Não foi possível entrar na sala',
-      )
+      setError(err instanceof Error ? err.message : 'Não foi possível entrar na sala')
     } finally {
       setLoading(false)
     }
@@ -42,55 +38,88 @@ export default function JoinRoom() {
       <Navbar />
       <main className="flex flex-1 items-center justify-center px-4 py-20">
         <div className="w-full max-w-md">
-          <Link
-            to="/"
-            className="mb-6 inline-flex items-center gap-2 text-sm text-white/50 transition hover:text-white"
-          >
+          <Link to="/" className="mb-6 inline-flex items-center gap-2 text-sm text-white/50 transition hover:text-white">
             <ArrowLeft className="h-4 w-4" />
             Voltar
           </Link>
 
-          <h1 className="font-display text-3xl font-bold">Entrar na sala</h1>
+          <h1 className="font-display text-3xl font-bold">Entrar numa sala</h1>
           <p className="mt-2 text-white/60">
-            Digite o código compartilhado pelo anfitrião e seu nome para participar.
+            Digite o código que o anfitrião compartilhou para assistir junto.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-5">
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-white/70">
-                Código da sala
-              </label>
+              <label className="mb-1.5 block text-sm font-medium text-white/70">Código da sala</label>
               <input
                 type="text"
                 value={code}
-                onChange={(e) =>
-                  setCode(
-                    e.target.value
-                      .toUpperCase()
-                      .replace(/[^A-Z0-9]/g, '')
-                      .slice(0, 6),
-                  )
-                }
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
                 required
-                placeholder="EX.: ABC123"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-center font-display text-2xl font-bold tracking-[0.3em] text-white placeholder-white/20 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-white/70">
-                Seu nome
-              </label>
-              <input
-                type="text"
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                required
-                maxLength={50}
-                placeholder="Como você quer aparecer?"
+                maxLength={8}
+                placeholder="Ex.: ABC123"
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
               />
             </div>
+
+            {authed ? (
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-white/70">Entrando como</label>
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-party-gradient text-xs font-bold">
+                    {accountName.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="text-sm">{accountName}</span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">Seu nome</label>
+                  <input
+                    type="text"
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    required
+                    maxLength={50}
+                    placeholder="Como você quer aparecer?"
+                    className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
+                  />
+                </div>
+
+                {/* Nota do modo convidado */}
+                <div className="rounded-2xl border border-sky-400/20 bg-sky-400/5 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-400/15 text-sky-300">
+                      <Info className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-semibold text-sky-200">Você está entrando como convidado</p>
+                      <ul className="mt-2 space-y-1.5 text-xs text-white/60">
+                        <li className="flex items-start gap-1.5">
+                          <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300/70" />
+                          <span>Você <span className="text-white/80">assiste</span> ao que está passando, mas <span className="text-white/80">não pode dar play ou pause</span> no vídeo.</span>
+                        </li>
+                        <li className="flex items-start gap-1.5">
+                          <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300/70" />
+                          <span>Se alguém pausar, você sente a pausa; se derem play, volta a tocar — mas você <span className="text-white/80">não controla</span>.</span>
+                        </li>
+                        <li className="flex items-start gap-1.5">
+                          <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300/70" />
+                          <span>Você <span className="text-white/80">não tem acesso ao chat</span> da sala.</span>
+                        </li>
+                      </ul>
+                      <p className="mt-3 text-xs text-white/40">
+                        <Link to="/register" className="font-medium text-sky-300 transition hover:text-sky-200">
+                          Crie uma conta
+                        </Link>{' '}
+                        para conversar e controlar a reprodução.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
 
             {error && (
               <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
@@ -98,22 +127,13 @@ export default function JoinRoom() {
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn-primary w-full disabled:opacity-60"
-            >
+            <button type="submit" disabled={loading} className="btn-primary w-full disabled:opacity-60">
               {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Entrando...
-                </>
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <>
-                  <LogIn className="h-4 w-4" />
-                  Entrar na sala
-                </>
+                <LogIn className="h-4 w-4" />
               )}
+              {loading ? 'Entrando...' : authed ? 'Entrar na sala' : 'Entrar como convidado'}
             </button>
           </form>
         </div>

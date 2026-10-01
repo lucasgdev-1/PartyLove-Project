@@ -1,4 +1,47 @@
 const API_BASE = '/api'
+const TOKEN_KEY = 'loveparty_token'
+const USERNAME_KEY = 'loveparty_username'
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function isAuthenticated(): boolean {
+  return Boolean(getToken())
+}
+
+export function getUsername(): string {
+  return localStorage.getItem(USERNAME_KEY)?.trim() || ''
+}
+
+export function setAuth(token: string, username: string): void {
+  localStorage.setItem(TOKEN_KEY, token)
+  localStorage.setItem(USERNAME_KEY, username)
+}
+
+export function clearAuth(): void {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+export interface AuthResponse {
+  access_token: string
+  token_type: string
+  username: string
+  user_id: number
+}
+
+export interface ForgotPasswordResponse {
+  message: string
+  email_masked: string
+  expires_in: number
+  dev_code?: string
+}
+
+export interface UserInfo {
+  id: number
+  username: string
+  email: string | null
+}
 
 export interface RoomParticipant {
   id: number
@@ -19,14 +62,97 @@ export interface Room {
 
 export interface CreateRoomPayload {
   name: string
-  host_name: string
+  host_name?: string
   is_private: boolean
 }
 
-export async function createRoom(payload: CreateRoomPayload): Promise<Room> {
-  const res = await fetch(`${API_BASE}/rooms`, {
+export interface UpdateProfilePayload {
+  username?: string
+  email?: string
+  current_password?: string
+  new_password?: string
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const token = getToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export async function register(
+  username: string,
+  email: string,
+  password: string,
+): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, email, password }),
+  })
+  return handle<AuthResponse>(res)
+}
+
+export async function login(
+  identifier: string,
+  password: string,
+): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier, password }),
+  })
+  return handle<AuthResponse>(res)
+}
+
+export function logout(): void {
+  clearAuth()
+}
+
+export async function getMe(): Promise<UserInfo> {
+  const headers = await authHeaders()
+  const res = await fetch(`${API_BASE}/auth/me`, { headers })
+  return handle<UserInfo>(res)
+}
+
+export async function updateProfile(
+  payload: UpdateProfilePayload,
+): Promise<AuthResponse> {
+  const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
+  const res = await fetch(`${API_BASE}/auth/me`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  return handle<AuthResponse>(res)
+}
+
+export async function forgotPassword(
+  identifier: string,
+): Promise<ForgotPasswordResponse> {
+  const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier }),
+  })
+  return handle<ForgotPasswordResponse>(res)
+}
+
+export async function resetPassword(
+  code: string,
+  newPassword: string,
+): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/auth/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, new_password: newPassword }),
+  })
+  return handle<{ message: string }>(res)
+}
+
+export async function createRoom(payload: CreateRoomPayload): Promise<Room> {
+  const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
+  const res = await fetch(`${API_BASE}/rooms`, {
+    method: 'POST',
+    headers,
     body: JSON.stringify(payload),
   })
   return handle<Room>(res)
@@ -38,9 +164,10 @@ export async function getRoom(code: string): Promise<Room> {
 }
 
 export async function joinRoom(code: string, guestName: string): Promise<Room> {
+  const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
   const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/join`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ guest_name: guestName }),
   })
   return handle<Room>(res)
@@ -49,7 +176,23 @@ export async function joinRoom(code: string, guestName: string): Promise<Room> {
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error((body as { detail?: string }).detail || 'Erro na requisição')
+    const detail = (body as { detail?: unknown }).detail
+
+    if (typeof detail === 'string') {
+      throw new Error(detail)
+    }
+
+    if (Array.isArray(detail) && detail.length > 0) {
+      const messages = detail
+        .map((item) => {
+          const msg = (item as { msg?: string })?.msg ?? ''
+          return msg.replace(/^Value error,\s*/i, '')
+        })
+        .filter((m) => m.length > 0)
+      throw new Error(messages.join(' · ') || 'Dados inválidos')
+    }
+
+    throw new Error('Erro na requisição')
   }
   return res.json() as Promise<T>
 }

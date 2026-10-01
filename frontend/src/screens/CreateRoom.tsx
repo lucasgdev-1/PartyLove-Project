@@ -1,94 +1,47 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Loader2, PartyPopper, Copy, Check } from 'lucide-react'
+import { ArrowLeft, Loader2, Globe, Lock } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { createRoom, Room } from '../services/api'
-
-const USERNAME_KEY = 'loveparty_username'
+import { createRoom, getUsername, isAuthenticated } from '../services/api'
 
 export default function CreateRoom() {
   const navigate = useNavigate()
+  const [authed, setAuthed] = useState(false)
   const [name, setName] = useState('')
-  const [hostName, setHostName] = useState('')
   const [isPrivate, setIsPrivate] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [created, setCreated] = useState<Room | null>(null)
-  const [copied, setCopied] = useState(false)
+
+  // Proteção: criar sala exige conta logada
+  useEffect(() => {
+    if (!isAuthenticated()) {
+      navigate('/login', { replace: true })
+      return
+    }
+    setAuthed(true)
+  }, [navigate])
+
+  if (!authed) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-party-dark">
+        <Loader2 className="h-8 w-8 animate-spin text-fuchsia-400" />
+      </div>
+    )
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
     setLoading(true)
     try {
-      const room = await createRoom({ name, host_name: hostName, is_private: isPrivate })
-      localStorage.setItem(USERNAME_KEY, hostName.trim())
-      setCreated(room)
+      const room = await createRoom({ name: name.trim(), is_private: isPrivate })
+      navigate(`/room/${room.code}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível criar a sala')
     } finally {
       setLoading(false)
     }
-  }
-
-  async function handleCopy() {
-    if (!created) return
-    await navigator.clipboard.writeText(created.code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  if (created) {
-    return (
-      <div className="flex min-h-screen flex-col bg-party-dark">
-        <Navbar />
-        <main className="flex flex-1 flex-col items-center justify-center px-4 py-20 text-center">
-          <div className="glass-card w-full max-w-md p-8">
-            <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-party-gradient">
-              <PartyPopper className="h-8 w-8 text-white" />
-            </span>
-            <h1 className="font-display mt-6 text-2xl font-bold">Sala criada!</h1>
-            <p className="mt-2 text-white/60">
-              Compartilhe o código abaixo com seus amigos para eles entrarem.
-            </p>
-
-            <button
-              onClick={handleCopy}
-              className="mt-6 flex w-full items-center justify-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-6 py-5 transition hover:bg-white/10"
-            >
-              <span className="font-display text-4xl font-extrabold tracking-[0.3em] text-gradient">
-                {created.code}
-              </span>
-              {copied ? (
-                <Check className="h-5 w-5 text-emerald-400" />
-              ) : (
-                <Copy className="h-5 w-5 text-white/50" />
-              )}
-            </button>
-
-            <p className="mt-4 text-sm text-white/40">
-              Sala: <span className="text-white/70">{created.name}</span>
-              {created.is_private && ' · Privada'}
-            </p>
-
-            <div className="mt-8 flex flex-col gap-3">
-              <button
-                onClick={() => navigate(`/room/${created.code}`)}
-                className="btn-primary w-full"
-              >
-                Entrar na sala
-              </button>
-              <Link to="/" className="btn-secondary w-full">
-                <ArrowLeft className="h-4 w-4" />
-                Voltar ao início
-              </Link>
-            </div>
-          </div>
-        </main>
-        <Footer />
-      </div>
-    )
   }
 
   return (
@@ -103,7 +56,8 @@ export default function CreateRoom() {
 
           <h1 className="font-display text-3xl font-bold">Criar uma sala</h1>
           <p className="mt-2 text-white/60">
-            Monte sua sala e compartilhe o código com quem quiser assistir junto.
+            Você está criando como{' '}
+            <span className="font-medium text-white">{getUsername() || '—'}</span>. Compartilhe o código com quem quiser assistir junto.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-5">
@@ -115,36 +69,46 @@ export default function CreateRoom() {
                 onChange={(e) => setName(e.target.value)}
                 required
                 maxLength={100}
-                placeholder="Ex.: Noite de filmes de terror"
+                placeholder="Ex.: Sessão de sexta à noite"
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-white/70">Seu nome</label>
-              <input
-                type="text"
-                value={hostName}
-                onChange={(e) => setHostName(e.target.value)}
-                required
-                maxLength={50}
-                placeholder="Como você quer aparecer?"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
-              />
+              <span className="mb-1.5 block text-sm font-medium text-white/70">Visibilidade</span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPrivate(false)}
+                  className={`flex flex-col items-start gap-1 rounded-xl border px-4 py-3 text-left text-sm transition ${
+                    !isPrivate
+                      ? 'border-fuchsia-400/60 bg-fuchsia-400/10 text-white'
+                      : 'border-white/10 bg-white/5 text-white/50 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Globe className="h-4 w-4" />
+                    Pública
+                  </span>
+                  <span className="text-xs text-white/40">Qualquer pessoa pode entrar e assistir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivate(true)}
+                  className={`flex flex-col items-start gap-1 rounded-xl border px-4 py-3 text-left text-sm transition ${
+                    isPrivate
+                      ? 'border-fuchsia-400/60 bg-fuchsia-400/10 text-white'
+                      : 'border-white/10 bg-white/5 text-white/50 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Lock className="h-4 w-4" />
+                    Privada
+                  </span>
+                  <span className="text-xs text-white/40">Só entra quem tem conta e o código</span>
+                </button>
+              </div>
             </div>
-
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-              <span>
-                <span className="block text-sm font-medium">Sala privada</span>
-                <span className="block text-xs text-white/50">Só entra quem tiver o código</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={isPrivate}
-                onChange={(e) => setIsPrivate(e.target.checked)}
-                className="h-5 w-5 accent-fuchsia-500"
-              />
-            </label>
 
             {error && (
               <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
@@ -154,13 +118,11 @@ export default function CreateRoom() {
 
             <button type="submit" disabled={loading} className="btn-primary w-full disabled:opacity-60">
               {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Criando sala...
-                </>
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                'Criar sala'
+                <Globe className="h-4 w-4" />
               )}
+              {loading ? 'Criando...' : 'Criar sala'}
             </button>
           </form>
         </div>

@@ -2,67 +2,85 @@ import { useEffect, useRef, useState } from 'react'
 
 export type SocketStatus = 'connecting' | 'online' | 'offline'
 
-function wsBaseUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${protocol}://${window.location.host}`
+interface UseRoomSocketResult {
+  status: SocketStatus
+  onlineUsers: string[]
+  send: (payload: Record<string, unknown>) => void
 }
 
-/**
- * Mantém uma conexão WebSocket com a sala e expõe o status
- * e a lista de usuários online — com reconexão automática.
- */
-export function useRoomSocket(code: string, username: string) {
+export function useRoomSocket(
+  code: string,
+  username: string,
+  onMessage: (msg: any) => void,
+): UseRoomSocketResult {
   const [status, setStatus] = useState<SocketStatus>('connecting')
   const [onlineUsers, setOnlineUsers] = useState<string[]>([])
   const wsRef = useRef<WebSocket | null>(null)
+  const retryRef = useRef<number | null>(null)
+  const cbRef = useRef(onMessage)
+  cbRef.current = onMessage
 
   useEffect(() => {
-    if (!code || !username) return
-
+    setOnlineUsers([])
+    setStatus('connecting')
     let disposed = false
-    let retryTimer: number | undefined
-    let ws: WebSocket | null = null
+
+    const buildUrl = () => {
+      const token = localStorage.getItem('loveparty_token') ?? ''
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+      const params = new URLSearchParams({ username })
+      if (token) params.set('token', token)
+      return `${proto}://${window.location.host}/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`
+    }
 
     const connect = () => {
-      ws = new WebSocket(
-        `${wsBaseUrl()}/ws/rooms/${encodeURIComponent(code)}?username=${encodeURIComponent(username)}`,
-      )
+      if (disposed) return
+      const ws = new WebSocket(buildUrl())
       wsRef.current = ws
-      setStatus('connecting')
 
-      ws.onopen = () => setStatus('online')
-
-      ws.onmessage = (event) => {
+      ws.onopen = () => {
+        if (disposed) return
+        setStatus('online')
+      }
+      ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(event.data)
-          if (msg.type === 'room_state') {
-            setOnlineUsers(msg.online ?? [])
-          } else if (msg.type === 'user_joined' || msg.type === 'user_left') {
-            setOnlineUsers(msg.online ?? [])
+          const data = JSON.parse(ev.data)
+          if (data.type === 'room_state') {
+            setOnlineUsers(data.online ?? [])
+          } else if (data.type === 'user_joined' || data.type === 'user_left') {
+            setOnlineUsers(data.online ?? [])
           }
+          cbRef.current(data)
         } catch {
-          // mensagem inválida — ignora silenciosamente
+          /* payload inválido — ignora */
         }
       }
-
       ws.onclose = () => {
         if (disposed) return
         setStatus('offline')
-        retryTimer = window.setTimeout(connect, 3000)
+        retryRef.current = window.setTimeout(connect, 3000)
       }
-
-      ws.onerror = () => ws?.close()
+      ws.onerror = () => {
+        ws.close()
+      }
     }
 
     connect()
 
     return () => {
       disposed = true
-      if (retryTimer) window.clearTimeout(retryTimer)
-      ws?.close()
+      if (retryRef.current) window.clearTimeout(retryRef.current)
+      wsRef.current?.close()
       wsRef.current = null
     }
   }, [code, username])
 
-  return { status, onlineUsers }
+  const send = (payload: Record<string, unknown>) => {
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload))
+    }
+  }
+
+  return { status, onlineUsers, send }
 }

@@ -1,30 +1,37 @@
-from typing import Optional
 from datetime import datetime
-from pydantic import BaseModel, Field
+from typing import Optional, List
+from pydantic import BaseModel, Field, ConfigDict
+
 
 class RoomCreate(BaseModel):
-    """Payload para criação de uma nova sala."""
+    """Payload para criar uma sala.
 
-    name: str = Field(..., min_length=1, max_length=100, description="Nome da sala")
-    host_name: str = Field(..., min_length=1, max_length=50, description="Nome do anfitrião")
-    is_private: bool = Field(default=False, description="Se a sala é privada")
+    `host_name` é mantido apenas por compatibilidade com versões antigas
+    do cliente — o backend IGNORA esse campo: a identidade do anfitrião
+    vem do token de autenticação (usuário logado), nunca do nome enviado.
+    """
+
+    name: str = Field(..., min_length=1, max_length=100)
+    host_name: str = Field(default="", max_length=50)
+    is_private: bool = False
+
 
 class RoomJoin(BaseModel):
-    """Payload para entrada de um convidado em uma sala existente."""
+    """Payload para entrar numa sala como convidado (sem conta)."""
 
-    guest_name: str = Field(..., min_length=1, max_length=50, description="Nome do participante")
+    guest_name: str = Field(..., min_length=1, max_length=50)
+
 
 class RoomParticipantOut(BaseModel):
-    """Representação de um participante na resposta."""
+    model_config = ConfigDict(from_attributes=True)
 
     id: int
     username: str
     role: str
 
-    model_config = {"from_attributes": True}
 
 class RoomOut(BaseModel):
-    """Resposta de criação/consulta de uma sala."""
+    model_config = ConfigDict(from_attributes=True)
 
     id: int
     code: str
@@ -33,6 +40,4 @@ class RoomOut(BaseModel):
     is_private: bool
     created_at: datetime
     expires_at: Optional[datetime] = None
-    participants: list[RoomParticipantOut] = []
-
-    model_config = {"from_attributes": True}
+    participants: List[RoomParticipantOut] = []
