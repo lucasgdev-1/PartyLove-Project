@@ -11,6 +11,7 @@ import {
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import PasswordInput from '../components/PasswordInput'
+import ParticlesBackground from '../components/ParticlesBackground'
 import { forgotPassword, resetPassword } from '../services/api'
 
 type Step = 'identifier' | 'reset' | 'done'
@@ -72,9 +73,10 @@ export default function ForgotPasswordScreen() {
     'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]'
 
   return (
-    <div className="flex min-h-screen flex-col bg-party-dark">
+    <div className="relative flex min-h-screen flex-col bg-party-dark">
+      <ParticlesBackground />
       <Navbar />
-      <main className="flex flex-1 items-center justify-center px-4 py-20">
+      <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-20">
         <div className="w-full max-w-md">
           <Link
             to="/login"

@@ -2,6 +2,14 @@ const API_BASE = '/api'
 const TOKEN_KEY = 'loveparty_token'
 const USERNAME_KEY = 'loveparty_username'
 
+export function guestRoomTokenKey(code: string): string {
+  return `loveparty_guest_token:${code.trim().toUpperCase()}`
+}
+
+export function getRoomSocketToken(code: string): string | null {
+  return sessionStorage.getItem(guestRoomTokenKey(code)) ?? getToken()
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
@@ -58,6 +66,7 @@ export interface Room {
   created_at: string
   expires_at: string | null
   participants: RoomParticipant[]
+  guest_token?: string | null
 }
 
 export interface CreateRoomPayload {
@@ -159,7 +168,9 @@ export async function createRoom(payload: CreateRoomPayload): Promise<Room> {
 }
 
 export async function getRoom(code: string): Promise<Room> {
-  const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}`)
+  const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}`, {
+    headers: await authHeaders(),
+  })
   return handle<Room>(res)
 }
 

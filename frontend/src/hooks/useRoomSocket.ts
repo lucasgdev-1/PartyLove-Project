@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getRoomSocketToken } from '../services/api'
 
 export type SocketStatus = 'connecting' | 'online' | 'offline'
 
@@ -10,7 +11,6 @@ interface UseRoomSocketResult {
 
 export function useRoomSocket(
   code: string,
-  username: string,
   onMessage: (msg: any) => void,
 ): UseRoomSocketResult {
   const [status, setStatus] = useState<SocketStatus>('connecting')
@@ -26,10 +26,9 @@ export function useRoomSocket(
     let disposed = false
 
     const buildUrl = () => {
-      const token = localStorage.getItem('loveparty_token') ?? ''
+      const token = getRoomSocketToken(code) ?? ''
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-      const params = new URLSearchParams({ username })
-      if (token) params.set('token', token)
+      const params = new URLSearchParams({ token })
       return `${proto}://${window.location.host}/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`
     }
 
@@ -47,7 +46,7 @@ export function useRoomSocket(
           const data = JSON.parse(ev.data)
           if (data.type === 'room_state') {
             setOnlineUsers(data.online ?? [])
-          } else if (data.type === 'user_joined' || data.type === 'user_left') {
+          } else if (data.type === 'user_joined' || data.type === 'user_left' || data.type === 'participants_updated') {
             setOnlineUsers(data.online ?? [])
           }
           cbRef.current(data)
@@ -55,9 +54,13 @@ export function useRoomSocket(
           /* payload inválido — ignora */
         }
       }
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (disposed) return
         setStatus('offline')
+        if ([4401, 4403, 4404].includes(event.code)) {
+          cbRef.current({ type: 'room_access_revoked', reason: event.reason })
+          return
+        }
         retryRef.current = window.setTimeout(connect, 3000)
       }
       ws.onerror = () => {
@@ -73,14 +76,14 @@ export function useRoomSocket(
       wsRef.current?.close()
       wsRef.current = null
     }
-  }, [code, username])
+  }, [code])
 
-  const send = (payload: Record<string, unknown>) => {
+  const send = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload))
     }
-  }
+  }, [])
 
   return { status, onlineUsers, send }
 }

@@ -187,3 +187,16 @@
 .chat-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28); /* um pouco mais visível no hover */
 }
+
+@keyframes reaction-float {
+  0% { opacity: 0; translate: 0 30px; scale: 0.65; }
+  12% { opacity: 1; }
+  75% { opacity: 0.9; }
+  100% { opacity: 0; translate: 0 -145px; scale: 1.15; }
+}
+
+.reaction-float { animation: reaction-float 2.8s ease-out forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reaction-float { animation: none; opacity: 0.85; }
+}

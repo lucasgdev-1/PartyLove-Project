@@ -1,7 +1,9 @@
 import secrets
 import string
 from sqlalchemy.orm import Session
-from app.models import User, Room, RoomParticipant, PlaybackState, ChatMessage
+from app.models import User, Room, RoomParticipant, PlaybackState
+from app.services.moderation_service import get_restriction
+from app.services.chat_service import create_chat_message, get_chat_history
 from app.schemas.room import RoomCreate
 
 
@@ -10,6 +12,14 @@ class RoomNotFoundError(Exception):
 
 
 class GuestNotAllowedError(Exception):
+    pass
+
+
+class GuestNameUnavailableError(Exception):
+    pass
+
+
+class ParticipantBlockedError(Exception):
     pass
 
 
@@ -25,6 +35,10 @@ def _generate_room_code(db: Session, length: int = 6) -> str:
 def get_or_create_user(db: Session, username: str) -> User:
     user = db.query(User).filter(User.username == username).first()
     if user:
+        if user.password_hash:
+            raise GuestNameUnavailableError(
+                "Esse nome pertence a uma conta. Escolha outro nome de convidado."
+            )
         return user
     user = User(username=username)
     db.add(user)
@@ -90,6 +104,11 @@ def join_room(
     room = get_room_by_code(db, code)
     if not room:
         raise RoomNotFoundError(f"Sala com código '{code}' não encontrada")
+
+    if user is not None:
+        restriction = get_restriction(db, room.id, user_id=user.id)
+        if restriction and restriction.is_blocked:
+            raise ParticipantBlockedError("Você foi removido desta sala pelo anfitrião")
 
     if user is None:
         if room.is_private:
@@ -176,72 +195,3 @@ def get_playback_state(db: Session, room_id: int) -> PlaybackState | None:
         .filter(PlaybackState.room_id == room_id)
         .first()
     )
-
-
-# ── Chat ──────────────────────────────────────────────────────────
-
-
-def create_chat_message(
-    db: Session,
-    room_id: int,
-    user_id: int,
-    username: str,
-    content: str,
-) -> ChatMessage:
-    message = ChatMessage(
-        room_id=room_id,
-        user_id=user_id,
-        username=username,
-        content=content,
-    )
-    db.add(message)
-    db.commit()
-    db.refresh(message)
-    return message
-
-
-def get_chat_history(db: Session, room_id: int, user_id: int) -> list[dict]:
-    """Histórico visível a partir da PRIMEIRA entrada do usuário na sala.
-
-    - 1ª visita: participante criado agora → âncora = agora → nenhuma
-      mensagem anterior é exibida (só as novas).
-    - Visitas seguintes (F5, queda de internet, reconexão): participante
-      já existe → âncora = 1ª entrada → TODAS as mensagens desde então.
-
-    BLINDADA: erro interno retorna lista vazia em vez de quebrar a conexão.
-    """
-    try:
-        participant = (
-            db.query(RoomParticipant)
-            .filter(
-                RoomParticipant.room_id == room_id,
-                RoomParticipant.user_id == user_id,
-            )
-            .first()
-        )
-        if not participant:
-            return []
-
-        anchor = participant.created_at
-        rows = (
-            db.query(ChatMessage)
-            .filter(
-                ChatMessage.room_id == room_id,
-                ChatMessage.timestamp >= anchor,
-            )
-            .order_by(ChatMessage.timestamp.asc())
-            .limit(500)
-            .all()
-        )
-        return [
-            {
-                "id": m.id,
-                "username": m.username or "Desconhecido",
-                "content": m.content,
-                "createdAt": m.timestamp.isoformat() if m.timestamp else None,
-            }
-            for m in rows
-        ]
-    except Exception as exc:
-        print(f"[DEBUG] get_chat_history falhou -> {exc}")
-        return []

@@ -8,7 +8,6 @@ import {
   getMe,
   updateProfile,
   setAuth,
-  getUsername,
   isAuthenticated,
 } from '../services/api'
 

@@ -1,41 +1,91 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Eye, EyeOff, Volume2, VolumeX } from 'lucide-react'
+import { createPlaybackFollower, PlaybackSnapshot, type PlaybackMedia } from './playbackFollower'
+import VideoReactions, { FloatingReaction } from './VideoReactions'
+import YouTubeEmbed from './YouTubeEmbed'
 
-const SOURCES = [
-  // ~52s — trailer do Sintel (servidor da W3C, confiável) p/ testar sincronização
-  'https://media.w3.org/2010/05/sintel/trailer.mp4',
-  // Fallback 1 — Big Buck Bunny (Google, funciona na maioria das redes)
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-  // Fallback 2 — vídeo curto (w3schools) — o que já funcionava aí antes
-  'https://www.w3schools.com/html/mov_bbb.mp4',
-]
-
-const SEEK_TOLERANCE = 1.0
 const HEARTBEAT_MS = 2000
-const RESTORE_ASSERT_MS = 5000
 const ECHO_CLEAR_MS = 1000
+const KEY_SEEK_STEP = 5
+const PROGRESS_THROTTLE_MS = 400
 
 interface PlayerProps {
   send: (payload: Record<string, unknown>) => void
   playerEvent: any
   username: string
   roomCode?: string
+  mediaUrl?: string | null
+  mediaId?: number
+  mediaType?: 'mp4' | 'youtube'
+  youtubeVideoId?: string | null
   initialPlayback?: { position: number; playing: boolean } | null
   readOnly?: boolean
+  onProgress?: (info: { currentTime: number; duration: number }) => void
+  isHost?: boolean
+  roomPosition?: number | null
+  referencePosition?: number | null
+  referenceLabel?: string
+  syncStatus?: 'loading' | 'reconnecting' | 'syncing' | 'synced'
+  reactions?: FloatingReaction[]
+  reactionsHidden?: boolean
+  onToggleReactions?: () => void
+  onReact?: (emoji: string) => void
+  reactionsEnabled?: boolean
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = Math.floor(seconds % 60)
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
 export default function Player({
   send,
   playerEvent,
   username,
+  mediaUrl = null,
+  mediaId,
+  mediaType = 'mp4',
+  youtubeVideoId = null,
   initialPlayback,
   readOnly = false,
+  onProgress,
+  isHost = false,
+  roomPosition = null,
+  referencePosition = null,
+  referenceLabel = 'Tempo da sala',
+  syncStatus = 'loading',
+  reactions = [],
+  reactionsHidden = false,
+  onToggleReactions,
+  onReact,
+  reactionsEnabled = true,
 }: PlayerProps) {
-  const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [sourceIndex, setSourceIndex] = useState(0)
-  const [loadError, setLoadError] = useState(false)
-
-  const restoredForRef = useRef<HTMLVideoElement | null>(null)
-  const userInteractedRef = useRef(false)
+  const videoRef = useRef<PlaybackMedia | null>(null)
+  const [media, setMedia] = useState<PlaybackMedia | null>(null)
+  const attachMedia = useCallback((next: PlaybackMedia | null) => {
+    videoRef.current = next
+    if (next) {
+      next.muted = false
+      if (next instanceof HTMLVideoElement) next.volume = 0.5
+      setMuted(false)
+    }
+    setMedia(next)
+  }, [])
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+  const [muted, setMuted] = useState(false)
+  const [playBlocked, setPlayBlocked] = useState(false)
+  const [progress, setProgress] = useState({ currentTime: 0, duration: 0 })
+  const followerRef = useRef<ReturnType<typeof createPlaybackFollower> | null>(null)
+  const latestPlaybackRef = useRef<PlaybackSnapshot | null>(null)
+  const resumeAfterVisibilityRef = useRef(false)
+  const initialSnapshotRef = useRef<typeof initialPlayback>(null)
 
   const suppressPlayRef = useRef(false)
   const suppressPauseRef = useRef(false)
@@ -68,193 +118,420 @@ export default function Player({
     return false
   }
 
-  function tryPlay(video: HTMLVideoElement) {
-    video.play().catch(() => {
-      window.setTimeout(() => video.play().catch(() => {}), 400)
-    })
-  }
-
-  // ── Eventos remotos ──────────────────────────────────────────
-  function applyRemote(event: any) {
-    const video = videoRef.current
-    if (!video || !event) return
-    if (event.username === username) return
-
-    switch (event.type) {
-      case 'player_play': {
-        const offset = event.sentAt ? (Date.now() - event.sentAt) / 1000 : 0
-        const target = (event.position ?? 0) + offset
-        if (Math.abs(video.currentTime - target) > SEEK_TOLERANCE) {
-          armEcho('seek')
-          video.currentTime = target
-        }
-        armEcho('play')
-        tryPlay(video)
-        break
-      }
-      case 'player_pause': {
-        armEcho('pause')
-        video.pause()
-        break
-      }
-      case 'player_seek': {
-        const target = event.position ?? 0
-        if (Math.abs(video.currentTime - target) > SEEK_TOLERANCE) {
-          armEcho('seek')
-          video.currentTime = target
-        }
-        break
-      }
-      case 'player_sync': {
-        // Convergência: o heartbeat de quem está tocando também corrige
-        // quem está pausado (ex.: player recarregado com autoplay bloqueado).
-        if (event.playing !== true) return
-        const target = event.position ?? 0
-        if (Math.abs(video.currentTime - target) > SEEK_TOLERANCE) {
-          armEcho('seek')
-          video.currentTime = target
-        }
-        break
-      }
-    }
-  }
-
   useEffect(() => {
-    applyRemote(playerEvent)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playerEvent])
-
-  // ── Restauração do estado da SESSÃO (backend) ────────────────
-  useEffect(() => {
-    const video = videoRef.current
+    const video = media
     if (!video) return
-    if (!initialPlayback) return
-    if (restoredForRef.current === video) return
-    restoredForRef.current = video
+    const follower = createPlaybackFollower(video, {
+      suppress: armEcho,
+      onBlocked: setPlayBlocked,
+    })
+    followerRef.current = follower
+    // A media change creates a new video element; retain the latest room state.
+    if (latestPlaybackRef.current) follower.apply(latestPlaybackRef.current)
+    return () => {
+      follower.dispose()
+      followerRef.current = null
+    }
+  }, [media])
 
-    const target = Number(initialPlayback.position) || 0
-    const playing = initialPlayback.playing === true
+  useEffect(() => {
+    setLoadError(null)
+    setProgress({ currentTime: 0, duration: 0 })
+    onProgress?.({ currentTime: 0, duration: 0 })
+  }, [mediaUrl, onProgress])
 
-    const applyRestore = () => {
-      if (target > 0) {
-        armEcho('seek')
-        video.currentTime = target
-      }
-      if (playing) {
-        armEcho('play')
-        tryPlay(video)
+  useEffect(() => {
+    if (!initialPlayback || initialSnapshotRef.current === initialPlayback) return
+    initialSnapshotRef.current = initialPlayback
+    latestPlaybackRef.current = { ...initialPlayback }
+    followerRef.current?.apply(latestPlaybackRef.current)
+  }, [initialPlayback])
+
+  useEffect(() => {
+    if (!playerEvent || playerEvent.username === username || (playerEvent.mediaId != null && playerEvent.mediaId !== mediaId)) return
+    const previous = latestPlaybackRef.current
+    const position = Number(playerEvent.position)
+    switch (playerEvent.type) {
+      case 'player_play':
+      case 'player_pause':
+      case 'player_sync':
+      case 'player_seek': {
+        const playing = playerEvent.type === 'player_play' ? true
+          : playerEvent.type === 'player_pause' ? false
+          : playerEvent.type === 'player_sync' ? playerEvent.playing === true
+          : previous?.playing ?? false
+        latestPlaybackRef.current = {
+          position: Number.isFinite(position) ? position : previous?.position ?? 0,
+          playing,
+          sentAt: playerEvent.sentAt,
+        }
+        if (!playing) resumeAfterVisibilityRef.current = false
+        followerRef.current?.apply(latestPlaybackRef.current)
+        break
       }
     }
+  }, [playerEvent, username, mediaId])
 
-    if (video.readyState >= 1) applyRestore()
-    else video.addEventListener('loadedmetadata', applyRestore, { once: true })
-  }, [initialPlayback])
-
-  // Rede de segurança: re-assegura a posição por alguns segundos após o F5
   useEffect(() => {
-    const video = videoRef.current
-    if (!video || !initialPlayback) return
-    const target = Number(initialPlayback.position) || 0
-    if (target <= 0) return
+    if (mediaType !== 'youtube') return
 
-    const startedAt = Date.now()
-    const interval = window.setInterval(() => {
-      const v = videoRef.current
-      if (!v) return
-      if (userInteractedRef.current) {
-        window.clearInterval(interval)
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        resumeAfterVisibilityRef.current = latestPlaybackRef.current?.playing === true
         return
       }
-      if (Date.now() - startedAt > RESTORE_ASSERT_MS) {
-        window.clearInterval(interval)
+
+      if (!latestPlaybackRef.current?.playing) {
+        resumeAfterVisibilityRef.current = false
         return
       }
-      if (Math.abs(v.currentTime - target) > SEEK_TOLERANCE) {
-        armEcho('seek')
-        v.currentTime = target
-      }
-    }, 500)
-    return () => window.clearInterval(interval)
-  }, [initialPlayback])
+      if (!resumeAfterVisibilityRef.current && !videoRef.current?.paused) return
+      resumeAfterVisibilityRef.current = false
+      if (readOnly) followerRef.current?.resume()
+      else if (videoRef.current?.paused) tryPlay(videoRef.current)
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [mediaType, readOnly])
+
+  // Local keyboard controls must publish their events, just like native controls.
+  function tryPlay(video: PlaybackMedia) {
+    void video.play().catch(() => setPlayBlocked(true))
+  }
 
   // ── Eventos locais ───────────────────────────────────────────
-  // Convidado (readOnly) NÃO envia play/pause/seek — só recebe.
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    if (readOnly) return
+    if (readOnly) {
+      const enforceRoomPlayback = (type: 'play' | 'pause' | 'seek') => {
+        if (type === 'play') resumeAfterVisibilityRef.current = false
+        if (consumeEcho(type)) return
+        if (latestPlaybackRef.current) followerRef.current?.apply(latestPlaybackRef.current)
+      }
+      const play = () => enforceRoomPlayback('play')
+      const pause = () => enforceRoomPlayback('pause')
+      const seek = () => enforceRoomPlayback('seek')
+      video.addEventListener('play', play)
+      video.addEventListener('pause', pause)
+      video.addEventListener('seeked', seek)
+      return () => {
+        video.removeEventListener('play', play)
+        video.removeEventListener('pause', pause)
+        video.removeEventListener('seeked', seek)
+      }
+    }
 
     const sendLocal = (type: string) => {
-      send({ type, position: video.currentTime, sentAt: Date.now() })
+      followerRef.current?.cancel()
+      latestPlaybackRef.current = { position: video.currentTime, playing: !video.paused }
+      send({ type, mediaId, position: video.currentTime, sentAt: Date.now() })
     }
 
     const handlePlay = () => {
+      resumeAfterVisibilityRef.current = false
       if (consumeEcho('play')) return
-      userInteractedRef.current = true
       sendLocal('player_play')
     }
     const handlePause = () => {
+      if (mediaType === 'youtube' && latestPlaybackRef.current?.playing && (document.hidden || resumeAfterVisibilityRef.current)) {
+        // Some browsers pause embedded YouTube players when a tab is hidden.
+        // Reassert playback while hidden and keep that interruption out of room state.
+        if (document.hidden && !readOnly && video.paused) tryPlay(video)
+        return
+      }
       if (consumeEcho('pause')) return
-      userInteractedRef.current = true
       sendLocal('player_pause')
     }
     const handleSeek = () => {
       if (consumeEcho('seek')) return
-      userInteractedRef.current = true
       sendLocal('player_seek')
     }
 
     video.addEventListener('play', handlePlay)
     video.addEventListener('pause', handlePause)
     video.addEventListener('seeked', handleSeek)
+    video.addEventListener('ended', handlePause)
     return () => {
       video.removeEventListener('play', handlePlay)
       video.removeEventListener('pause', handlePause)
       video.removeEventListener('seeked', handleSeek)
+      video.removeEventListener('ended', handlePause)
     }
-  }, [send, sourceIndex, readOnly])
+  }, [send, media, readOnly, mediaId, mediaType])
 
   // ── Heartbeat de posição ─────────────────────────────────────
-  // TODOS enviam (inclusive convidado/readOnly): apenas um relatório de
-  // posição — mantém o estado da sala atualizado mesmo com o anfitrião fora.
   useEffect(() => {
+    if (readOnly) return
     const interval = window.setInterval(() => {
       const video = videoRef.current
       if (!video || video.paused) return
       send({
         type: 'player_sync',
+        mediaId,
         position: video.currentTime,
         playing: true,
         sentAt: Date.now(),
       })
     }, HEARTBEAT_MS)
     return () => window.clearInterval(interval)
-  }, [send, readOnly])
+  }, [send, readOnly, mediaId])
 
-  function handleSourceError() {
-    if (sourceIndex < SOURCES.length - 1) {
-      setSourceIndex((i) => i + 1)
-    } else {
-      setLoadError(true)
+  // ── Progresso (barra da sala) ────────────────────────────────
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    const publish = () => {
+      const next = { currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0 }
+      setProgress(next)
+      onProgress?.(next)
+    }
+
+    let last = 0
+    const handler = () => {
+      const now = performance.now()
+      if (now - last < PROGRESS_THROTTLE_MS) return
+      last = now
+      publish()
+    }
+
+    video.addEventListener('timeupdate', handler)
+    video.addEventListener('loadedmetadata', publish)
+    video.addEventListener('durationchange', publish)
+    video.addEventListener('seeked', publish)
+    const autoplayBlocked = () => setPlayBlocked(true)
+    video.addEventListener('autoplayblocked', autoplayBlocked)
+    publish()
+    return () => {
+      video.removeEventListener('timeupdate', handler)
+      video.removeEventListener('loadedmetadata', publish)
+      video.removeEventListener('durationchange', publish)
+      video.removeEventListener('seeked', publish)
+      video.removeEventListener('autoplayblocked', autoplayBlocked)
+    }
+  }, [onProgress, media])
+
+  const duration = progress.duration
+  const currentTime = progress.currentTime
+  const referenceTime = isHost
+    ? currentTime
+    : referencePosition ?? roomPosition ?? currentTime
+  const canSeek = !readOnly && duration > 0
+  const percent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0
+  const referencePercent = duration > 0
+    ? Math.min(100, Math.max(0, (referenceTime / duration) * 100))
+    : null
+
+  function seekTo(target: number) {
+    const video = videoRef.current
+    if (!video || !canSeek) return
+    video.currentTime = Math.min(duration, Math.max(0, target))
+  }
+
+  function handleProgressKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!canSeek) return
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      seekTo(currentTime + (event.key === 'ArrowRight' ? KEY_SEEK_STEP : -KEY_SEEK_STEP))
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      seekTo(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      seekTo(duration)
     }
   }
 
+  const statusText = syncStatus === 'reconnecting'
+    ? 'Reconectando'
+    : syncStatus === 'loading' ? 'Carregando vídeo'
+      : syncStatus === 'syncing' ? 'Sincronizando'
+        : 'Sincronizado'
+
+  // ── Atalhos de teclado (modo cinema) ─────────────────────────
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const video = videoRef.current
+      if (!video) return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || (e.target as HTMLElement)?.closest('form') || (e.target as HTMLElement)?.getAttribute('role') === 'slider') return
+
+      switch (e.key) {
+        case ' ': {
+          e.preventDefault()
+          if (readOnly) return
+          if (video.paused) {
+            tryPlay(video)
+          } else {
+            video.pause()
+          }
+          break
+        }
+        case 'f':
+        case 'F': {
+          e.preventDefault()
+          const wrap = wrapRef.current
+          if (!wrap) return
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.()
+          } else {
+            wrap.requestFullscreen?.()
+          }
+          break
+        }
+        case 'm':
+        case 'M': {
+          e.preventDefault()
+          toggleMute()
+          break
+        }
+        case 'ArrowLeft': {
+          e.preventDefault()
+          if (readOnly) return
+          video.currentTime = Math.max(0, video.currentTime - KEY_SEEK_STEP)
+          break
+        }
+        case 'ArrowRight': {
+          e.preventDefault()
+          if (readOnly) return
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + KEY_SEEK_STEP)
+          break
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [readOnly])
+
+  function toggleMute() {
+    const video = videoRef.current
+    if (!video) return
+    const next = !video.muted
+    video.muted = next
+    setMuted(next)
+  }
+
+  function handleSourceError() { setLoadError('Não foi possível carregar o vídeo desta sala. Verifique se o link MP4 está acessível.') }
+
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black">
-      {loadError ? (
-        <div className="flex h-full w-full items-center justify-center text-sm text-white/60">
-          Não foi possível carregar o vídeo de exemplo.
+    <div
+      ref={wrapRef}
+      className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black"
+    >
+      <div className={`group relative aspect-video w-full ${mediaType === 'youtube' ? 'min-h-[200px]' : ''}`}>
+      {!mediaUrl ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-white/55">
+          <span className="font-medium text-white/75">Nenhum vídeo selecionado</span>
+          <span>Cole um link do YouTube na fila abaixo do player para começar a sessão.</span>
         </div>
+      ) : mediaType === 'youtube' && youtubeVideoId ? (
+        <YouTubeEmbed key={`${youtubeVideoId}:${retryCount}`} videoId={youtubeVideoId} readOnly={readOnly} onReady={attachMedia} onError={setLoadError} />
       ) : (
         <video
-          key={sourceIndex}
-          ref={videoRef}
-          src={SOURCES[sourceIndex]}
+          key={`${mediaUrl}:${retryCount}`}
+          ref={attachMedia}
+          src={mediaUrl}
           controls={!readOnly}
+          muted={muted}
           playsInline
+          preload="auto"
           onError={handleSourceError}
           className="h-full w-full"
         />
+      )}
+      {mediaUrl && !loadError && <VideoReactions
+        reactions={reactions}
+        hidden={reactionsHidden}
+        onReact={onReact ?? (() => undefined)}
+        enabled={reactionsEnabled}
+      />}
+      </div>
+
+      {mediaUrl && !loadError && (
+        <div className="order-first shrink-0 border-b border-white/10 bg-white/[0.025] px-3 py-3 sm:px-4">
+          <div className="mb-2 flex min-w-0 items-center gap-2 text-[11px] text-white/80 sm:text-xs">
+            <span className="shrink-0 tabular-nums" aria-label="Tempo decorrido e duração">
+              {formatTime(currentTime)} / {duration > 0 ? formatTime(duration) : '--:--'}
+            </span>
+            <span role="status" className="min-w-0 flex-1 truncate text-right">
+              {syncStatus === 'syncing' && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-300 align-middle" />}
+              {statusText} · {referenceLabel} {formatTime(referenceTime)}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleReactions}
+                aria-label={reactionsHidden ? 'Mostrar reações' : 'Ocultar reações'}
+                aria-pressed={reactionsHidden}
+                title={reactionsHidden ? 'Mostrar reações' : 'Ocultar reações'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-black/35 text-white/85 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300"
+              >
+                {reactionsHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={muted ? 'Ativar som' : 'Silenciar'}
+                title={muted ? 'Ativar som (M)' : 'Silenciar (M)'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-black/35 text-white/85 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300"
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+          <div
+            role="slider"
+            aria-label="Posição do vídeo"
+            aria-valuemin={0}
+            aria-valuemax={duration > 0 ? duration : undefined}
+            aria-valuenow={duration > 0 ? Math.min(currentTime, duration) : 0}
+            aria-valuetext={`${formatTime(currentTime)} de ${duration > 0 ? formatTime(duration) : 'duração desconhecida'}`}
+            aria-disabled={!canSeek}
+            tabIndex={canSeek ? 0 : -1}
+            onClick={(event) => {
+              if (!canSeek || duration <= 0) return
+              const rect = event.currentTarget.getBoundingClientRect()
+              seekTo(((event.clientX - rect.left) / rect.width) * duration)
+            }}
+            onKeyDown={handleProgressKeyDown}
+            className={`group relative h-2 rounded-full bg-white/25 outline-none ${canSeek ? 'cursor-pointer focus-visible:ring-2 focus-visible:ring-fuchsia-300' : 'cursor-default'}`}
+          >
+            <div className="absolute inset-y-0 left-0 rounded-full bg-party-gradient" style={{ width: `${percent}%` }} />
+            {referencePercent !== null && (
+              <span
+                aria-hidden="true"
+                title={`${referenceLabel}: ${formatTime(referenceTime)}`}
+                className="absolute -top-0.5 h-3 w-1 -translate-x-1/2 rounded-full bg-amber-300 shadow"
+                style={{ left: `${referencePercent}%` }}
+              />
+            )}
+            {canSeek && <span className="absolute -top-1 left-0 h-4 w-4 -translate-x-1/2 rounded-full border-2 border-white bg-fuchsia-400 opacity-0 shadow transition group-hover:opacity-100 group-focus-visible:opacity-100" style={{ left: `${percent}%` }} />}
+          </div>
+        </div>
+      )}
+
+      {loadError && <div role="alert" className="flex flex-col items-center gap-2 border-t border-red-300/20 bg-red-300/5 px-4 py-3 text-center text-xs text-red-200">
+        <p>{loadError}</p>
+        <button type="button" onClick={() => { setLoadError(null); setPlayBlocked(false); setRetryCount((value) => value + 1) }} className="rounded-lg border border-white/15 px-3 py-1.5 text-white/80 hover:bg-white/10">Tentar novamente</button>
+      </div>}
+
+      {playBlocked && !loadError && (
+        <div className="flex items-center justify-center border-t border-white/10 p-3">
+          <button
+            className="btn-primary"
+            onClick={() => {
+              followerRef.current?.resume()
+              if (!readOnly && !latestPlaybackRef.current?.playing && videoRef.current) {
+                tryPlay(videoRef.current)
+              }
+            }}
+          >
+            Clique para liberar a reprodução
+          </button>
+        </div>
       )}
     </div>
   )

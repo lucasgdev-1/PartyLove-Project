@@ -18,11 +18,18 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="Autenticação necessária")
 
     payload = decode_access_token(credentials.credentials)
-    if not payload:
+    if not payload or payload.get("actor") == "guest":
         raise HTTPException(status_code=401, detail="Token inválido ou expirado")
 
-    user = db.query(User).filter(User.id == int(payload["sub"])).first()
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Token inválido ou expirado")
+
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=401, detail="Usuário não encontrado")
+    if not user.password_hash:
+        raise HTTPException(status_code=401, detail="Conta inválida")
 
     return user

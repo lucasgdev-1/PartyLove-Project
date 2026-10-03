@@ -41,3 +41,9 @@ class RoomOut(BaseModel):
     created_at: datetime
     expires_at: Optional[datetime] = None
     participants: List[RoomParticipantOut] = []
+
+
+class RoomJoinOut(RoomOut):
+    """Resposta ao entrar: credencial de sessão apenas para convidados."""
+
+    guest_token: Optional[str] = None

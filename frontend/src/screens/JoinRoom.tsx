@@ -3,9 +3,17 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Loader2, LogIn, Eye, Info } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { getUsername, isAuthenticated, joinRoom } from '../services/api'
+import ParticlesBackground from '../components/ParticlesBackground'
+import { getUsername, guestRoomTokenKey, isAuthenticated, joinRoom } from '../services/api'
 
 const USERNAME_KEY = 'loveparty_username'
+
+// Nome de convidado SEMPRE único (o backend deduplica por nome).
+function makeGuestName(typed: string): string {
+  const base = typed.trim() || 'Convidado'
+  const suffix = Math.floor(1000 + Math.random() * 9000)
+  return `${base} ${suffix}`
+}
 
 export default function JoinRoom() {
   const navigate = useNavigate()
@@ -22,9 +30,24 @@ export default function JoinRoom() {
     setError('')
     setLoading(true)
     try {
-      const displayName = authed ? accountName : guestName.trim()
-      const room = await joinRoom(code, displayName || 'Anônimo')
-      localStorage.setItem(USERNAME_KEY, displayName || 'Anônimo')
+      const displayName = authed ? accountName : makeGuestName(guestName)
+      const room = await joinRoom(code, displayName)
+      if (!room || !room.code) {
+        throw new Error('A sala voltou sem código — tente novamente')
+      }
+      // Autenticado → localStorage (conta global).
+      // Convidado → sessionStorage (POR ABA): cada guia anônima mantém o SEU
+      // nome, sem que uma sobrescreva a outra no mesmo navegador.
+      if (authed) {
+        sessionStorage.removeItem(guestRoomTokenKey(room.code))
+        localStorage.setItem(USERNAME_KEY, displayName)
+      } else {
+        if (!room.guest_token) {
+          throw new Error('Não foi possível validar sua sessão de convidado. Tente novamente.')
+        }
+        sessionStorage.setItem(USERNAME_KEY, displayName)
+        sessionStorage.setItem(guestRoomTokenKey(room.code), room.guest_token)
+      }
       navigate(`/room/${room.code}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível entrar na sala')
@@ -34,9 +57,10 @@ export default function JoinRoom() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-party-dark">
+    <div className="relative flex min-h-screen flex-col bg-party-dark">
+      <ParticlesBackground />
       <Navbar />
-      <main className="flex flex-1 items-center justify-center px-4 py-20">
+      <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-20">
         <div className="w-full max-w-md">
           <Link to="/" className="mb-6 inline-flex items-center gap-2 text-sm text-white/50 transition hover:text-white">
             <ArrowLeft className="h-4 w-4" />
@@ -80,14 +104,16 @@ export default function JoinRoom() {
                     type="text"
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
-                    required
-                    maxLength={50}
-                    placeholder="Como você quer aparecer?"
+                    maxLength={40}
+                    placeholder="Como você quer aparecer? (opcional)"
                     className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-white/30 outline-none transition focus:border-fuchsia-400/60 focus:bg-white/[0.07]"
                   />
+                  <p className="mt-1.5 text-xs text-white/35">
+                    Se deixar em branco, você entra como <span className="text-white/60">Convidado</span>.
+                    Um número é adicionado ao final para diferenciar cada pessoa na sala.
+                  </p>
                 </div>
 
-                {/* Nota do modo convidado */}
                 <div className="rounded-2xl border border-sky-400/20 bg-sky-400/5 p-4">
                   <div className="flex items-start gap-3">
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-400/15 text-sky-300">

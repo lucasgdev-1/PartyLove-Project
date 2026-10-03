@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import secrets
 from typing import Optional
 import jwt
 from passlib.context import CryptContext
@@ -25,6 +26,22 @@ def create_access_token(user_id: int, username: str) -> str:
     )
     payload = {"sub": str(user_id), "username": username, "exp": expire}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+
+
+def create_guest_room_token(user_id: int, room_code: str) -> str:
+    """Cria uma credencial de convidado restrita a uma sala e sessão."""
+    expire = datetime.now(timezone.utc) + timedelta(days=30)
+    return jwt.encode(
+        {
+            "sub": str(user_id),
+            "room": room_code.upper(),
+            "actor": "guest",
+            "jti": secrets.token_urlsafe(24),
+            "exp": expire,
+        },
+        settings.SECRET_KEY,
+        algorithm="HS256",
+    )
 
 
 def decode_access_token(token: str) -> Optional[dict]:

@@ -1,0 +1,192 @@
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from fastapi import WebSocketDisconnect
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import Base
+from app.models import Media, PlaybackState, QueueVote, Room, RoomParticipant, User
+from app.ws import rooms
+
+
+class Socket:
+    def __init__(self):
+        self.incoming = asyncio.Queue()
+        self.outgoing = asyncio.Queue()
+
+    async def accept(self):
+        pass
+
+    async def close(self, code=1000, reason=""):
+        await self.outgoing.put({"type": "closed", "code": code, "reason": reason})
+
+    async def send_json(self, payload):
+        await self.outgoing.put(payload)
+
+    async def receive_json(self):
+        payload = await self.incoming.get()
+        if payload is None:
+            raise WebSocketDisconnect()
+        return payload
+
+    async def receive_type(self, kind):
+        async def receive():
+            while True:
+                payload = await self.outgoing.get()
+                if payload["type"] == kind:
+                    return payload
+        return await asyncio.wait_for(receive(), timeout=2)
+
+
+class RoomSocketFixture:
+    async def asyncSetUp(self):
+        self.engine = create_engine("sqlite://", poolclass=StaticPool)
+        @event.listens_for(self.engine, "connect")
+        def enable_foreign_keys(connection, _):
+            connection.execute("PRAGMA foreign_keys=ON")
+        Base.metadata.create_all(self.engine)
+        self.sessions = sessionmaker(bind=self.engine, autoflush=False)
+        with self.sessions() as db:
+            db.add_all([
+                User(id=1, username="Host", password_hash="account"),
+                User(id=2, username="Member", password_hash="account"),
+                User(id=3, username="Guest", password_hash=None),
+            ])
+            db.flush()
+            db.add(Room(id=1, code="TEST", name="Test", host_id=1, is_private=False))
+            db.flush()
+            db.add_all([RoomParticipant(room_id=1, user_id=i, role="host" if i == 1 else "guest") for i in (1, 2, 3)])
+            db.add(PlaybackState(room_id=1, position=0, playing=False))
+            db.commit()
+        payloads = {
+            "host": {"sub": "1", "actor": "user"},
+            "member": {"sub": "2", "actor": "user"},
+            "guest": {"sub": "3", "actor": "guest", "room": "TEST", "jti": "guest-session"},
+        }
+        self.decode = patch.object(rooms, "decode_access_token", side_effect=lambda token: payloads.get(token))
+        self.decode.start()
+        self.manager_patch = patch.object(rooms, "manager", rooms.ConnectionManager())
+        self.manager_patch.start()
+        rooms._playback_state.clear()
+        self.clients = []
+
+    async def asyncTearDown(self):
+        for socket, task, db in self.clients:
+            await socket.incoming.put(None)
+            await asyncio.wait_for(task, timeout=2)
+            db.close()
+        for task in rooms.manager._leave_tasks.values():
+            task.cancel()
+        self.decode.stop()
+        self.manager_patch.stop()
+        rooms._playback_state.clear()
+        self.engine.dispose()
+
+    async def connect(self, token):
+        db = self.sessions()
+        socket = Socket()
+        task = asyncio.create_task(rooms.ws_room(socket, "TEST", token, db))
+        self.clients.append((socket, task, db))
+        return socket, await socket.receive_type("room_state")
+
+    async def add(self, socket, url="https://youtu.be/M7lc1UVf-VE?si=share", title="Test video"):
+        await socket.incoming.put({"type": "queue_add", "url": url, "title": title})
+        state = await socket.receive_type("queue_state")
+        return next(item["id"] for item in state["items"] if item["title"] == title)
+
+    async def start(self, socket, media_id):
+        await socket.incoming.put({"type": "queue_start_next", "mediaId": media_id})
+        changed = await socket.receive_type("media_changed")
+        await socket.receive_type("queue_state")
+        return changed
+
+class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_youtube_queue_and_play_pause_reach_guest(self):
+        host, _ = await self.connect("host")
+        guest, _ = await self.connect("guest")
+        media_id = await self.add(host)
+        queued = await guest.receive_type("queue_state")
+        self.assertEqual(queued["items"][0]["type"], "youtube")
+        self.assertEqual(queued["items"][0]["videoId"], "M7lc1UVf-VE")
+        changed = await self.start(host, media_id)
+        self.assertTrue(changed["playing"])
+        await guest.receive_type("media_changed")
+        for kind in ("player_pause", "player_play"):
+            await host.incoming.put({"type": kind, "mediaId": media_id, "position": 12})
+            message = await guest.receive_type(kind)
+            self.assertEqual(message["position"], 12)
+            self.assertEqual(message["mediaId"], media_id)
+            self.assertEqual(message["username"], "Host")
+
+    async def test_invalid_url_returns_error_without_dropping_connection(self):
+        host, _ = await self.connect("host")
+        await host.incoming.put({"type": "queue_add", "url": "https://youtube.com/playlist?list=only"})
+        message = await host.receive_type("queue_error")
+        self.assertIn("playlist", message["message"])
+        self.assertIsInstance(await self.add(host), int)
+
+    async def test_guest_vote_survives_reconnect_and_changes_without_duplication(self):
+        host, _ = await self.connect("host")
+        first = await self.add(host, title="First")
+        second = await self.add(host, "https://youtube.com/watch?v=dQw4w9WgXcQ", title="Second")
+        guest, _ = await self.connect("guest")
+        await guest.incoming.put({"type": "queue_vote", "mediaId": first})
+        voted = await guest.receive_type("queue_state")
+        self.assertEqual(voted["items"][0]["votes"], 1)
+        guest_again, state = await self.connect("guest")
+        self.assertEqual(state["queue"]["items"][0]["votes"], 1)
+        await guest_again.incoming.put({"type": "queue_vote", "mediaId": second})
+        updated = await guest_again.receive_type("queue_state")
+        self.assertEqual(updated["items"][0]["id"], second)
+        self.assertEqual(sum(item["votes"] for item in updated["items"]), 1)
+        with self.sessions() as db:
+            self.assertEqual(db.query(QueueVote).count(), 1)
+
+    async def test_guest_cannot_control_and_member_cannot_start_next(self):
+        host, _ = await self.connect("host")
+        media_id = await self.add(host)
+        await self.start(host, media_id)
+        member, _ = await self.connect("member")
+        await member.incoming.put({"type": "queue_start_next", "mediaId": media_id})
+        await member.receive_type("queue_error")
+        guest, _ = await self.connect("guest")
+        await guest.incoming.put({"type": "player_pause", "mediaId": media_id, "position": 100})
+        await guest.incoming.put({"type": "emoji_reaction", "emoji": "🔥"})
+        await guest.receive_type("emoji_reaction")
+        self.assertTrue(rooms._get_playback("TEST")["playing"])
+        self.assertLess(rooms._get_playback("TEST")["position"], 2)
+
+    async def test_switching_media_drops_old_events_and_does_not_requeue_previous_video(self):
+        host, _ = await self.connect("host")
+        first = await self.add(host, title="First")
+        second = await self.add(host, "https://example.com/film.mp4", title="Second")
+        await self.start(host, first)
+        await self.start(host, second)
+        await host.incoming.put({"type": "player_pause", "mediaId": first, "position": 99})
+        await host.incoming.put({"type": "emoji_reaction", "emoji": "🔥"})
+        await host.receive_type("emoji_reaction")
+        self.assertTrue(rooms._get_playback("TEST")["playing"])
+        self.assertLess(rooms._get_playback("TEST")["position"], 2)
+        with self.sessions() as db:
+            self.assertEqual(db.query(PlaybackState).first().media_id, second)
+            self.assertIsNone(db.query(Media).filter(Media.id == first).first())
+
+    async def test_restarting_playback_memory_recovers_youtube_and_playhead(self):
+        host, _ = await self.connect("host")
+        media_id = await self.add(host)
+        await self.start(host, media_id)
+        await host.incoming.put({"type": "player_pause", "mediaId": media_id, "position": 42})
+        await host.incoming.put({"type": "emoji_reaction", "emoji": "🔥"})
+        await host.receive_type("emoji_reaction")
+        rooms._playback_state.clear()
+        _, state = await self.connect("guest")
+        self.assertEqual(state["queue"]["current"]["type"], "youtube")
+        self.assertEqual(state["playback"]["position"], 42)
+        self.assertFalse(state["playback"]["playing"])
+
+
+if __name__ == "__main__":
+    unittest.main()

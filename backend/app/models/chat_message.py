@@ -22,6 +22,20 @@ class ChatMessage(Base):
 
     room = relationship("Room", back_populates="messages")
     user = relationship("User", back_populates="chat_messages")
+    mentions = relationship("ChatMention", cascade="all, delete-orphan", order_by="ChatMention.start")
 
     def __repr__(self) -> str:
         return f"<ChatMessage(id={self.id}, room_id={self.room_id}, user_id={self.user_id})>"
+
+
+class ChatMention(Base):
+    """Guarda o alvo e o texto original da menção, mesmo se o nome mudar."""
+
+    __tablename__ = "chat_mentions"
+
+    id = Column(Integer, primary_key=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    label = Column(String(50), nullable=False)
+    start = Column(Integer, nullable=False)
+    end = Column(Integer, nullable=False)

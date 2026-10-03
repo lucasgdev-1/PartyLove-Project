@@ -5,12 +5,14 @@ import Hero from '../components/Hero'
 import Features from '../components/Features'
 import HowItWorks from '../components/HowItWorks'
 import Footer from '../components/Footer'
+import ParticlesBackground from '../components/ParticlesBackground'
 
 export default function Landing() {
   return (
-    <div className="min-h-screen bg-party-dark">
+    <div className="relative flex min-h-screen flex-col bg-party-dark">
+      <ParticlesBackground />
       <Navbar />
-      <main>
+      <main className="relative z-10">
         <Hero />
         <Features />
         <HowItWorks />
