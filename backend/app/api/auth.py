@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token
 from app.api.deps import get_current_user
@@ -223,12 +224,17 @@ def forgot_password(
     payload: ForgotPasswordRequest,
     db: Session = Depends(get_db),
 ):
-    """Gera um código de 6 letras para o e-mail cadastrado do usuário.
+    """Gera um código de redefinição apenas no modo de desenvolvimento.
 
-    MODO DEV (sem SMTP): o código é exibido no terminal/console E retornado
-    na resposta (campo `dev_code`), para facilitar o teste.
-    Em produção, enviar o código por e-mail via SMTP e REMOVER o `dev_code`.
+    O envio de e-mail ainda não está configurado; em produção, desativa a rota
+    para não expor códigos de recuperação na resposta ou nos logs.
     """
+    if not settings.DEBUG:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Recuperação de senha indisponível neste ambiente",
+        )
+
     identifier = payload.identifier.strip()
 
     user = (
