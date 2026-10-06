@@ -295,6 +295,7 @@ def _restore_playback(db: Session, room: Room) -> None:
         "updated_at": updated_at,
         "username": None,
         "role": None,
+        "controller_id": None,
     }
 
 
@@ -319,6 +320,7 @@ def _update_playback(room_code: str, msg_type: str, data: dict) -> None:
         "updated_at": datetime.now(timezone.utc),
         "username": data.get("username"),
         "role": data.get("role"),
+        "controller_id": data.get("controller_id"),
     }
 
 
@@ -736,6 +738,7 @@ async def ws_room(
                         "updated_at": datetime.now(timezone.utc),
                         "username": username,
                         "role": "host",
+                        "controller_id": identity_id,
                     }
                     await manager.broadcast_to_room(code, {
                         "type": "media_changed",
@@ -831,6 +834,15 @@ async def ws_room(
                 current_host_id = db.query(Room.host_id).filter(Room.id == room.id).scalar()
                 data["role"] = "host" if current_host_id == user.id else "guest"
                 data["sentAt"] = int(datetime.now(timezone.utc).timestamp() * 1000)
+                if msg_type == "player_sync":
+                    current_controller = _playback_state.get(code, {}).get("controller_id")
+                    # Heartbeats from another client can be in flight when a
+                    # pause arrives. They must not undo that explicit control.
+                    if current_controller and current_controller != identity_id:
+                        continue
+                # Route subsequent heartbeats only from the participant whose
+                # latest explicit play/pause/seek established the room state.
+                data["controller_id"] = identity_id
                 # Play e heartbeat NÃO podem puxar o grupo para trás.
                 # Seek não passa por isso (busca para trás é intencional).
                 if msg_type in ("player_play", "player_sync"):
@@ -843,7 +855,9 @@ async def ws_room(
                 db.commit()
 
             # ── Repasse para os demais ───────────────────────────────
-            await manager.broadcast_to_room(code, data, exclude=websocket)
+            # Playback confirmations also go to the sender so its room clock
+            # and reference marker update from the same authoritative event.
+            await manager.broadcast_to_room(code, data)
 
     except WebSocketDisconnect:
         pass

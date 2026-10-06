@@ -32,7 +32,7 @@ export default function Navbar() {
         </nav>
 
         {/* Botões — direita */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1 sm:gap-3">
           {authed ? (
             <>
               <Link to="/profile" className="hidden items-center gap-2 sm:flex" title="Editar perfil">
@@ -48,17 +48,17 @@ export default function Navbar() {
             </>
           ) : (
             <>
-              <Link to="/login" className="btn-ghost hidden sm:inline-flex">
+              <Link to="/login" aria-label="Entrar" title="Entrar" className="btn-ghost inline-flex !p-2 sm:!px-4">
                 <LogIn className="h-4 w-4 text-fuchsia-300" />
-                <span className="btn-ghost-text">Entrar</span>
+                <span className="btn-ghost-text sr-only sm:not-sr-only">Entrar</span>
               </Link>
-              <Link to="/register" className="btn-ghost hidden sm:inline-flex">
+              <Link to="/register" aria-label="Criar conta" title="Criar conta" className="btn-ghost inline-flex !p-2 sm:!px-4">
                 <UserPlus className="h-4 w-4 text-fuchsia-300" />
-                <span className="btn-ghost-text">Criar conta</span>
+                <span className="btn-ghost-text sr-only sm:not-sr-only">Criar conta</span>
               </Link>
             </>
           )}
-          <Link to="/create" className="btn-primary !px-4 !py-2">
+          <Link to="/create" className="btn-primary !px-2 !py-2 sm:!px-4">
             Criar sala
           </Link>
         </div>

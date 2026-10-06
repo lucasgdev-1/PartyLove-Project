@@ -121,6 +121,40 @@ class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(message["mediaId"], media_id)
             self.assertEqual(message["username"], "Host")
 
+    async def test_stale_other_participant_heartbeat_cannot_undo_pause(self):
+        host, _ = await self.connect("host")
+        media_id = await self.add(host)
+        await self.start(host, media_id)
+        member, _ = await self.connect("member")
+
+        await member.incoming.put({"type": "player_pause", "mediaId": media_id, "position": 18})
+        paused = await host.receive_type("player_pause")
+        sender_confirmation = await member.receive_type("player_pause")
+        self.assertEqual(paused["username"], "Member")
+        self.assertEqual(sender_confirmation["username"], "Member")
+        self.assertFalse(rooms._get_playback("TEST")["playing"])
+
+        # Simulate a heartbeat already queued by the host before it received
+        # the member's pause. It must not resume the room.
+        await host.incoming.put({
+            "type": "player_sync", "mediaId": media_id,
+            "position": 18, "playing": True,
+        })
+        await asyncio.sleep(0.05)
+        self.assertFalse(rooms._get_playback("TEST")["playing"])
+
+        # The participant who made the latest explicit control remains the
+        # playback controller and may continue sending authoritative heartbeats.
+        await member.incoming.put({"type": "player_play", "mediaId": media_id, "position": 18})
+        resumed = await host.receive_type("player_play")
+        self.assertEqual(resumed["username"], "Member")
+        await member.incoming.put({
+            "type": "player_sync", "mediaId": media_id,
+            "position": 20, "playing": True,
+        })
+        await host.receive_type("player_sync")
+        self.assertTrue(rooms._get_playback("TEST")["playing"])
+
     async def test_invalid_url_returns_error_without_dropping_connection(self):
         host, _ = await self.connect("host")
         await host.incoming.put({"type": "queue_add", "url": "https://youtube.com/playlist?list=only"})
