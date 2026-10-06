@@ -18,6 +18,7 @@ class YouTube {
   muted = true
   plays = 0
   pauses = 0
+  cues = []
   getCurrentTime() { return this.time }
   getDuration() { return this.duration }
   getPlayerState() { return this.state }
@@ -27,6 +28,7 @@ class YouTube {
   seekTo(position) { this.time = position }
   playVideo() { this.plays++ }
   pauseVideo() { this.pauses++; this.state = 2 }
+  cueVideoById(videoId) { this.cues.push(videoId); this.state = 5 }
 }
 
 function setup(t) {
@@ -62,6 +64,22 @@ test('seeking a cued or paused YouTube video preserves the room pause', t => {
   media.onStateChange(1)
   assert.equal(player.state, 2)
   assert.equal(localPlays, 0)
+})
+
+test('a returning viewer waits for YouTube to be cued before restoring a paused playhead', t => {
+  const { player, media, follower } = setup(t)
+  player.duration = 400
+  player.state = -1 // IFrame API onReady can precede a usable video state.
+  follower.apply({ position: 245, playing: false })
+  assert.equal(media.readyState, 0)
+  assert.equal(player.time, 0)
+
+  player.cueVideoById('video-123')
+  media.onStateChange(5)
+  assert.equal(media.readyState, 4)
+  assert.equal(player.time, 245)
+  assert.equal(player.state, 2)
+  assert.equal(player.plays, 0)
 })
 
 test('YouTube autoplay denial can be recovered with a viewer gesture', async t => {

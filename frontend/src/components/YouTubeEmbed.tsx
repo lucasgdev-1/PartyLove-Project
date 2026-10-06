@@ -93,6 +93,9 @@ export default function YouTubeEmbed({ videoId, readOnly, onReady, onError }: Pr
             iframe.referrerPolicy = 'strict-origin-when-cross-origin'
             media = new YouTubeMedia(target)
             onReady(media)
+            // Force a paused iframe into the CUED state. This both loads its
+            // poster/frame and lets the room follower apply a restored seek.
+            target.cueVideoById(videoId)
           },
           onStateChange: ({ data }) => media?.onStateChange(data),
           onAutoplayBlocked: () => media?.onAutoplayBlocked(),

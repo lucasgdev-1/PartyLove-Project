@@ -11,13 +11,19 @@ export interface YouTubePlayer {
   playVideo(): void
   pauseVideo(): void
   seekTo(seconds: number, allowSeekAhead: boolean): void
+  cueVideoById(videoId: string): void
   getIframe(): HTMLIFrameElement
   destroy(): void
 }
 
 // Adapts the official iframe API to the same follower used by native video.
 export class YouTubeMedia extends EventTarget implements PlaybackMedia {
-  readonly readyState = 4
+  get readyState() {
+    // The IFrame API fires onReady before the video is necessarily cued. A
+    // seek issued in that window can be dropped, leaving a rejoined room black
+    // until somebody starts playback. Treat CUED (5) as the first usable state.
+    return [1, 2, 3, 5].includes(this.player.getPlayerState()) ? 4 : 0
+  }
   private timer: ReturnType<typeof setInterval>
   private lastTime: number
   private lastSampleAt = Date.now()
@@ -87,6 +93,10 @@ export class YouTubeMedia extends EventTarget implements PlaybackMedia {
 
   onStateChange(state: number) {
     if (this.disposed) return
+    if (state === 5) {
+      this.dispatchEvent(new Event('loadedmetadata'))
+      this.dispatchEvent(new Event('canplay'))
+    }
     if (state === 1 && Date.now() < Math.max(this.pausedSeekUntil, this.cancelledPlayUntil)) {
       this.player.pauseVideo()
       return
