@@ -27,9 +27,14 @@ export function useRoomSocket(
 
     const buildUrl = () => {
       const token = getRoomSocketToken(code) ?? ''
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+      const apiUrl = new URL(
+        import.meta.env.VITE_API_BASE_URL?.trim() || '/api',
+        window.location.origin,
+      )
+      apiUrl.pathname = apiUrl.pathname.replace(/\/api\/?$/, '') || '/'
+      apiUrl.protocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
       const params = new URLSearchParams({ token })
-      return `${proto}://${window.location.host}/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`
+      return `${apiUrl.origin}/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`
     }
 
     const connect = () => {

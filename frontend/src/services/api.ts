@@ -1,4 +1,4 @@
-const API_BASE = '/api'
+const API_BASE = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, '') || '/api'
 const TOKEN_KEY = 'loveparty_token'
 const USERNAME_KEY = 'loveparty_username'
 
