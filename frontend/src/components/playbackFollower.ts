@@ -90,10 +90,9 @@ export function createPlaybackFollower(video: PlaybackMedia, callbacks: Follower
         blocked = false
         callbacks.onBlocked(false)
       }
-      // Cap transit correction so different client clocks cannot seek to the end.
-      const transit = next.playing && next.sentAt
-        ? Math.max(0, Math.min(5, (Date.now() - next.sentAt) / 1000)) : 0
-      state = { ...next, position: (Number.isFinite(next.position) ? next.position : 0) + transit }
+      // `sentAt` comes from another machine; comparing wall clocks can invent
+      // several seconds of transit and repeatedly seek guests ahead.
+      state = { ...next, position: Number.isFinite(next.position) ? next.position : 0 }
       receivedAt = Date.now()
       flush()
     },

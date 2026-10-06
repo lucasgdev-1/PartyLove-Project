@@ -52,6 +52,13 @@ test('heartbeat alone recovers a missed play', t => {
   assert.equal(video.paused, false)
 })
 
+test('sender clock skew does not add seconds to the guest playhead', t => {
+  const { video, follower } = setup(t)
+  video.ready()
+  follower.apply({ position: 40, playing: true, sentAt: Date.now() - 5000 })
+  assert.equal(video.currentTime, 40)
+})
+
 test('pause supersedes a queued play while loading', t => {
   const { video, follower } = setup(t)
   follower.apply({ position: 5, playing: true })
