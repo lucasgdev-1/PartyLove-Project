@@ -31,6 +31,7 @@ import { getRoom, Room, isAuthenticated } from '../services/api'
 import { useRoomSocket } from '../hooks/useRoomSocket'
 import { useRoomChat } from '../hooks/useRoomChat'
 import { useRoomReactions } from '../hooks/useRoomReactions'
+import { clockPosition, playbackClock, playbackClockFromEvent, type PlaybackClock } from '../utils/playbackClock'
 
 const USERNAME_KEY = 'loveparty_username'
 const MAX_ONLINE_STACK = 5
@@ -41,27 +42,6 @@ const HOST_LAG_TOLERANCE = 1.5
 interface QueueState {
   current: RoomMedia | null
   items: RoomMedia[]
-}
-
-interface PlaybackClock {
-  position: number
-  playing: boolean
-  role?: string
-  receivedAt: number
-}
-
-function playbackClock(snapshot: any): PlaybackClock {
-  return {
-    position: Number.isFinite(snapshot.position) ? Math.max(0, snapshot.position) : 0,
-    playing: snapshot.playing === true,
-    role: snapshot.role,
-    receivedAt: Date.now(),
-  }
-}
-
-function clockPosition(clock: PlaybackClock | null): number | null {
-  if (!clock) return null
-  return clock.position + (clock.playing ? Math.max(0, Date.now() - clock.receivedAt) / 1000 : 0)
 }
 
 function MissingCodeScreen() {
@@ -222,15 +202,11 @@ function RoomView({ code }: { code: string }) {
       if (msg.mediaId != null && msg.mediaId !== queueState.current?.id) return
       setPlayerEvent(msg)
       if (typeof msg.position === 'number') {
-        const clock = playbackClock({
-          position: msg.position,
-          playing: msg.type === 'player_play' || (msg.type === 'player_sync' && msg.playing === true)
-            ? true
-            : msg.type === 'player_pause' ? false : roomPlayback?.playing,
-          role: msg.role,
-        })
+        const clock = playbackClockFromEvent(msg, roomPlayback)
         setRoomPlayback(clock)
-        if (msg.role === 'host') setHostPlayback(clock)
+        // The room reference follows the authoritative playhead regardless of
+        // who initiated the action; otherwise a guest pause leaves this clock running.
+        setHostPlayback(clock)
       }
     }
     if (msg.type === 'chat_message') {
