@@ -117,6 +117,17 @@ A Netflix deve ser tratada como uma investigação separada, não como um simple
 5. Criar a arquitetura de provedores e prototipar integrações de streaming uma a uma.
 6. Fazer a investigação técnica e de compatibilidade da Netflix antes de decidir se haverá extensão complementar.
 
+## Google Drive — primeira implementação
+
+- Criado fluxo opcional de OAuth de servidor com state de uso único e PKCE, conexão por usuário e refresh token criptografado no banco.
+- Adicionado seletor oficial do Google Picker na tela existente de criação, mantendo o fluxo de YouTube e a navegação para entrar em sala.
+- Adicionado consentimento explícito antes de copiar temporariamente a mídia, validação no servidor de tipo, acesso e tamanho e criação imediata da sala.
+- Adicionada fila persistida para importação, worker separado, validação de codecs via `ffprobe`, bucket S3 compatível privado, URL de reprodução assinada e remoção por prazo.
+- Player acompanha a preparação e só monta o vídeo após o armazenamento ficar pronto. A API nunca serializa o identificador de origem do Drive ou a chave do objeto.
+- A integração permanece indisponível até configurar OAuth, criptografia, bucket privado, limite e prazo de retenção. Nenhum segredo ou recurso pago foi provisionado nesta implementação.
+
+**Próximas etapas para habilitar e endurecer:** configurar as APIs e credenciais Google e o bucket no ambiente; provisionar worker separado no host de produção; validar o fluxo completo com vídeos autorizados de diferentes codecs/tamanhos; adicionar testes de contrato e concorrência para OAuth, permissão, expiração e recuperação de jobs interrompidos; monitorar erros e custo de armazenamento/tráfego; definir políticas de uso e retenção compatíveis com os termos de cada provedor.
+
 ## Princípios para cada entrega
 
 - Permissões são verificadas no servidor; esconder um botão não substitui autorização na API ou no WebSocket.

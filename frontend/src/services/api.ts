@@ -89,7 +89,7 @@ export interface Room {
   name: string
   host_id: number
   is_private: boolean
-  media_provider: 'youtube' | 'mp4'
+  media_provider: 'youtube' | 'mp4' | 'google_drive'
   visibility: 'public' | 'private' | 'friends'
   created_at: string
   expires_at: string | null
@@ -103,7 +103,7 @@ export interface PublicRoom {
   host_name: string
   online_count: number
   media_title: string | null
-  media_provider: 'youtube' | 'mp4' | null
+  media_provider: 'youtube' | 'mp4' | 'google_drive' | null
   thumbnail_url: string | null
   created_at: string
 }
@@ -114,6 +114,51 @@ export interface CreateRoomPayload {
   is_private: boolean
   video_url?: string
   video_title?: string
+  google_drive_file_id?: string
+  google_drive_consent?: boolean
+}
+
+export interface GoogleDriveStatus {
+  configured: boolean
+  missing_configuration: string[]
+  connected: boolean
+  account_email: string | null
+  picker: { api_key: string; project_number: string } | null
+}
+
+async function driveFetch<T>(path: string, init: RequestInit = {}, roomCode?: string): Promise<T> {
+  const token = roomCode ? getRoomSocketToken(roomCode) : getToken()
+  const headers = {
+    ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...init.headers,
+  }
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers })
+  return handle<T>(response)
+}
+
+export function getGoogleDriveStatus(): Promise<GoogleDriveStatus> {
+  return driveFetch('/integrations/google-drive/status')
+}
+
+export function startGoogleDriveConnect(frontend_origin: string): Promise<{ authorization_url: string }> {
+  return driveFetch('/integrations/google-drive/connect', { method: 'POST', body: JSON.stringify({ frontend_origin }) })
+}
+
+export function getGoogleDrivePickerToken(): Promise<{ access_token: string; expires_in: number; api_key: string; project_number: string }> {
+  return driveFetch('/integrations/google-drive/picker-token', { method: 'POST' })
+}
+
+export function getGoogleDriveFileMetadata(file_id: string): Promise<{ name: string; mime_type: string; size_bytes: number }> {
+  return driveFetch('/integrations/google-drive/file-metadata', { method: 'POST', body: JSON.stringify({ file_id }) })
+}
+
+export function getDriveImportStatus(code: string, mediaId: number): Promise<{ status: string; progress_percent: number | null; duration_seconds: number | null; error_code: string | null; message: string | null }> {
+  return driveFetch(`/integrations/google-drive/rooms/${encodeURIComponent(code)}/media/${mediaId}/status`, {}, code)
+}
+
+export function getDrivePlaybackUrl(code: string, mediaId: number): Promise<{ url: string; expires_in: number }> {
+  return driveFetch(`/integrations/google-drive/rooms/${encodeURIComponent(code)}/media/${mediaId}/playback`, {}, code)
 }
 
 export interface YouTubeSearchResult {

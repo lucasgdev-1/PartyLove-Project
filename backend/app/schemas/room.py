@@ -16,6 +16,9 @@ class RoomCreate(BaseModel):
     is_private: bool = False
     video_url: Optional[str] = Field(default=None, max_length=500)
     video_title: Optional[str] = Field(default=None, max_length=200)
+    # O file_id é validado novamente pelo backend e só é aceito com consentimento explícito.
+    google_drive_file_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    google_drive_consent: bool = False
 
 
 class RoomVisibilityUpdate(BaseModel):
@@ -59,7 +62,7 @@ class PublicRoomOut(BaseModel):
     host_name: str
     online_count: int
     media_title: Optional[str] = None
-    media_provider: Optional[Literal["youtube", "mp4"]] = None
+    media_provider: Optional[Literal["youtube", "mp4", "google_drive"]] = None
     thumbnail_url: Optional[str] = None
     created_at: datetime
 

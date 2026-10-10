@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, Loader2, Play, Search, Youtube } from 'lucide-react'
+import { ArrowLeft, Check, Loader2, Play, Search, Youtube, Cloud, ShieldCheck, ExternalLink } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { createRoom, getUsername, isAuthenticated, searchYouTube, type YouTubeSearchResult } from '../services/api'
+import { createRoom, getGoogleDriveFileMetadata, getGoogleDriveStatus, getUsername, isAuthenticated, searchYouTube, startGoogleDriveConnect, type GoogleDriveStatus, type YouTubeSearchResult } from '../services/api'
+import { openGoogleDrivePicker } from '../services/googleDrivePicker'
 
 function getYouTubeVideoId(value: string): string | null {
   try {
@@ -25,6 +26,7 @@ export default function CreateRoom() {
   const navigate = useNavigate()
   const [authed, setAuthed] = useState(false)
   const [providerSelected, setProviderSelected] = useState(false)
+  const [driveSelected, setDriveSelected] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<YouTubeSearchResult[]>([])
   const [searched, setSearched] = useState(false)
@@ -34,6 +36,11 @@ export default function CreateRoom() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searchError, setSearchError] = useState('')
+  const [driveStatus, setDriveStatus] = useState<GoogleDriveStatus | null>(null)
+  const [driveBusy, setDriveBusy] = useState(false)
+  const [driveError, setDriveError] = useState('')
+  const [driveFile, setDriveFile] = useState<{ id: string; name: string; mime_type: string; size_bytes: number } | null>(null)
+  const [driveConsent, setDriveConsent] = useState(false)
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -41,7 +48,81 @@ export default function CreateRoom() {
       return
     }
     setAuthed(true)
+    void getGoogleDriveStatus().then(setDriveStatus).catch(() => setDriveStatus(null))
   }, [navigate])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const configuredApi = import.meta.env.VITE_API_BASE_URL?.trim()
+      const apiOrigin = configuredApi ? new URL(configuredApi, window.location.origin).origin : window.location.origin
+      if (event.origin !== apiOrigin || event.data?.type !== 'loveparty-google-drive-oauth') return
+      setDriveBusy(false)
+      if (event.data.success) {
+        setDriveError('')
+        void getGoogleDriveStatus().then(setDriveStatus)
+      } else setDriveError('Não foi possível conectar o Google Drive. Tente novamente.')
+    }
+    window.addEventListener('message', onMessage)
+    const callbackResult = new URLSearchParams(window.location.search).get('googleDriveConnected')
+    if (callbackResult) {
+      if (callbackResult === 'true') void getGoogleDriveStatus().then(setDriveStatus)
+      else setDriveError('Não foi possível conectar o Google Drive. Tente novamente.')
+      window.history.replaceState({}, '', `${window.location.pathname}${window.location.hash}`)
+    }
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  async function connectDrive() {
+    if (driveBusy) return
+    setDriveError('')
+    setDriveBusy(true)
+    const popup = window.open('about:blank', 'loveparty-google-drive', 'popup,width=560,height=720')
+    try {
+      const { authorization_url } = await startGoogleDriveConnect(window.location.origin)
+      if (popup) popup.location.href = authorization_url
+      else window.location.assign(authorization_url)
+    } catch (err) {
+      popup?.close()
+      setDriveError(err instanceof Error ? err.message : 'Não foi possível iniciar a conexão com o Google Drive.')
+      setDriveBusy(false)
+    }
+  }
+
+  async function selectDriveFile() {
+    setDriveBusy(true)
+    setDriveError('')
+    try {
+      const id = await openGoogleDrivePicker()
+      if (!id) return
+      const metadata = await getGoogleDriveFileMetadata(id)
+      setDriveFile({ id, ...metadata })
+      setDriveConsent(false)
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : 'Não foi possível selecionar esse vídeo.')
+    } finally {
+      setDriveBusy(false)
+    }
+  }
+
+  async function createDriveRoom() {
+    if (!driveFile || !driveConsent || loading) return
+    setLoading(true)
+    setError('')
+    try {
+      const username = getUsername() || 'Anfitrião'
+      const room = await createRoom({
+        name: `Sala de ${username}`,
+        is_private: false,
+        google_drive_file_id: driveFile.id,
+        google_drive_consent: true,
+      })
+      navigate(`/room/${room.code}`)
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : 'Não foi possível criar a sala com este vídeo.')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   async function handleSearch(event: FormEvent) {
     event.preventDefault()
@@ -191,9 +272,45 @@ export default function CreateRoom() {
               <span className="hidden h-12 w-12 shrink-0 place-items-center rounded-2xl border border-fuchsia-300/15 bg-fuchsia-400/10 text-fuchsia-200 sm:grid"><Play className="h-5 w-5 fill-current" /></span>
             </div>
 
+            <button
+              type="button"
+              onClick={() => { setProviderSelected(false); setDriveSelected(true); setSelected(null); setDriveFile(null); setDriveError('') }}
+              aria-expanded={driveSelected}
+              className={`mb-4 flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition duration-200 ${driveSelected ? 'border-sky-300/45 bg-gradient-to-r from-sky-400/[.11] to-fuchsia-400/[.05] shadow-[0_0_24px_rgba(56,189,248,.07)]' : 'border-white/10 bg-white/[.035] hover:border-sky-300/30 hover:bg-white/[.06]'}`}
+            >
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-sky-300/15 bg-sky-400/10 text-sky-200"><Cloud className="h-6 w-6" /></span>
+              <span className="min-w-0 flex-1"><span className="block font-semibold">Google Drive</span><span className="mt-1 block text-xs leading-5 text-white/50 sm:text-sm">Selecione um vídeo da sua conta. A sala abre enquanto a cópia temporária é preparada.</span></span>
+              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border ${driveSelected ? 'border-emerald-300 bg-emerald-300 text-[#13081c]' : 'border-white/20 text-transparent'}`}>{driveSelected && <Check className="h-4 w-4" />}</span>
+            </button>
+
+            {driveSelected && (
+              <div className="mb-6 space-y-4 rounded-2xl border border-sky-300/15 bg-sky-400/[.035] p-4 sm:p-5">
+                {!driveStatus?.configured ? (
+                  <div className="rounded-xl border border-amber-300/20 bg-amber-300/[.06] p-4 text-sm text-amber-100">
+                    <p className="font-semibold">Google Drive indisponível neste ambiente</p>
+                    <p className="mt-1 text-xs leading-5 text-amber-100/70">A integração ainda precisa ser configurada pelo servidor. Nenhum acesso ao Google será solicitado enquanto isso.</p>
+                  </div>
+                ) : driveStatus.connected ? (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <p className="min-w-0 flex-1 text-sm text-white/65"><span className="font-medium text-emerald-200">Conta conectada</span>{driveStatus.account_email ? ` · ${driveStatus.account_email}` : ''}</p>
+                    <button type="button" onClick={selectDriveFile} disabled={driveBusy} className="btn-secondary disabled:opacity-60">{driveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Cloud className="h-4 w-4" />}Selecionar vídeo</button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <p className="min-w-0 flex-1 text-xs leading-5 text-white/55">Conecte sua conta Google para escolher um vídeo com o seletor oficial.</p>
+                    <button type="button" onClick={connectDrive} disabled={driveBusy} className="btn-secondary disabled:opacity-60">{driveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}Conectar Google</button>
+                  </div>
+                )}
+                {driveFile && <div className="rounded-xl border border-white/10 bg-black/15 p-3 text-sm"><p className="font-semibold text-white">{driveFile.name}</p><p className="mt-1 text-xs text-white/45">{(driveFile.size_bytes / (1024 * 1024)).toFixed(1)} MB · {driveFile.mime_type}</p></div>}
+                {driveFile && <label className="flex cursor-pointer gap-3 rounded-xl border border-white/10 bg-black/15 p-3 text-xs leading-5 text-white/65"><input type="checkbox" checked={driveConsent} onChange={(event) => setDriveConsent(event.target.checked)} className="mt-1 accent-fuchsia-500" /><span><ShieldCheck className="mr-1 inline h-4 w-4 text-emerald-200" />Autorizo a cópia temporária deste vídeo para armazenamento privado, para que os participantes desta sala possam reproduzi-lo. Confirmo que tenho autorização para compartilhá-lo. O arquivo será removido após o prazo configurado.</span></label>}
+                {driveError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{driveError}</p>}
+                {driveFile && <button type="button" onClick={createDriveRoom} disabled={!driveConsent || loading} className="btn-primary w-full disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}{loading ? 'Criando sala...' : 'Criar sala com este vídeo'}</button>}
+              </div>
+            )}
+
           <button
             type="button"
-            onClick={() => setProviderSelected(true)}
+            onClick={() => { setProviderSelected(true); setDriveSelected(false) }}
             aria-pressed={providerSelected}
             className={`flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition duration-200 ${
               providerSelected

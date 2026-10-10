@@ -25,6 +25,7 @@
 - **Salas e convites:** crie uma sala autenticada, compartilhe o código ou link de convite e receba participantes. Salas públicas aparecem no lobby enquanto estão ao vivo.
 - **Reprodução sincronizada:** controles compartilhados de play, pausa e posição para YouTube e MP4, com recuperação de estado ao reconectar ou atualizar a página.
 - **YouTube dentro do app:** pesquise vídeos na criação da sala e adicione-os sem sair do LoveParty. A reprodução continua no player incorporado do YouTube.
+- **Google Drive (opcional):** OAuth e seletor oficial, com importação em worker persistente para armazenamento temporário. No desenvolvimento local, os arquivos ficam em disco compartilhado pela API e pelo worker, sem exigir bucket pago.
 - **Fila colaborativa:** adicione vídeos compatíveis à sessão, vote no próximo e deixe o anfitrião controlar a ordem e o início.
 - **Chat ao vivo:** histórico da sala, indicador de digitação, menções a participantes e seletor de emojis.
 - **Reações no vídeo:** reações animadas compartilhadas, com opção individual para ocultá-las.
@@ -41,7 +42,7 @@
 | Interface | React 18, TypeScript, Vite, Tailwind CSS e Lucide |
 | API e tempo real | Python, FastAPI e WebSockets |
 | Persistência | SQLAlchemy, PostgreSQL e SQLite para desenvolvimento |
-| Vídeo | Player incorporado do YouTube e vídeo MP4 por URL direta |
+| Vídeo | Player incorporado do YouTube, vídeo MP4 por URL direta e importação temporária opcional do Google Drive |
 
 ## Rodar localmente
 
@@ -70,7 +71,17 @@ Abra `http://localhost:5173`. Durante o desenvolvimento, o Vite encaminha `/api`
 
 ### Configuração
 
-Para executar a API fora do Docker, instale as dependências de `backend/requirements.txt` e crie `backend/.env` com base em `backend/.env.example`. Configure uma chave secreta própria e nunca envie `.env` ou credenciais ao GitHub. Os valores do Compose são apenas para desenvolvimento local.
+Para executar a API fora do Docker, instale as dependências de `backend/requirements.txt` e crie `backend/.env` com base em `backend/.env.example`. O exemplo seleciona `MEDIA_STORAGE_DRIVER=local`, que salva temporariamente em `backend/var/media`; esse modo é para desenvolvimento e testes na mesma máquina. Configure uma chave secreta própria e nunca envie `.env` ou credenciais ao GitHub. Os valores do Compose são apenas para desenvolvimento local.
+
+### Habilitar Google Drive (opcional)
+
+O recurso não fica ativo até as credenciais Google serem preenchidas. Para desenvolvimento, crie um projeto no Google Cloud, habilite a Google Drive API e a Google Picker API, configure a tela de consentimento e o cliente OAuth Web, e adicione seu usuário à lista de teste. O uso padrão da Drive API não tem custo adicional, respeitando as cotas. Restrinja a chave do Picker ao domínio do app e a `https://docs.google.com/*`, e use o escopo mínimo `drive.file`. O fluxo usa OAuth de servidor com state e PKCE; tokens de atualização ficam criptografados no banco. O Picker recebe apenas um access token curto em memória.
+
+Preencha no `backend/.env` `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY` e `GOOGLE_CLOUD_PROJECT_NUMBER`. Para o frontend em `http://localhost:3003`, use `GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8000/api/integrations/google-drive/callback` e inclua a origem em `CORS_ORIGINS`. Gere `OAUTH_TOKEN_ENCRYPTION_KEY` conforme o comando no próprio `.env.example`. O modo `local` dispensa endpoint, token e bucket S3; a pasta `backend/var/media` é compartilhada entre a API e o worker no Compose e fica ignorada pelo Git. Nunca coloque credenciais no frontend, no Git ou em URLs públicas. Para uma hospedagem com API e worker separados, será necessário trocar para um armazenamento compartilhado S3 compatível privado; verifique custos antes de habilitá-lo.
+
+O anfitrião confirma que pode compartilhar o vídeo. O backend valida tipo, permissão de download e tamanho; uma fila no banco registra a importação, e o worker baixa para arquivo temporário, valida codecs com `ffprobe`, grava no modo configurado e remove cópias vencidas. Com Docker Compose, suba API, banco e worker juntos com `docker compose up --build`. Em Render, o worker deve ser criado como serviço separado com as mesmas variáveis e banco da API; armazenamento local não serve entre serviços separados. Sem credenciais Google ou `ffprobe`, a importação informa o problema e não simula reprodução.
+
+Referências oficiais: [Google Picker para Web](https://developers.google.com/workspace/drive/picker/guides/web-picker), [modelo de OAuth para apps web](https://developers.google.com/identity/oauth2/web/guides/use-code-model), [download de arquivos do Drive](https://developers.google.com/workspace/drive/api/guides/manage-downloads), [limites da API Drive](https://developers.google.com/workspace/drive/api/guides/limits) e [upload de objetos R2](https://developers.cloudflare.com/r2/objects/upload-objects/).
 
 ## Testes
 

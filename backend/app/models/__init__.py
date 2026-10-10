@@ -7,6 +7,7 @@ from app.models.chat_message import ChatMessage, ChatMention
 from app.models.room_governance import RoomGovernance
 from app.models.room_moderation import RoomModeration
 from app.models.queue_vote import QueueVote
+from app.models.google_drive import GoogleDriveConnection, GoogleOAuthState, DriveMediaImport
 
 __all__ = [
     "User",
@@ -19,4 +20,7 @@ __all__ = [
     "RoomGovernance",
     "RoomModeration",
     "QueueVote",
+    "GoogleDriveConnection",
+    "GoogleOAuthState",
+    "DriveMediaImport",
 ]

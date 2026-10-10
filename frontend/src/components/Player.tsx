@@ -5,6 +5,7 @@ import VideoReactions, { FloatingReaction } from './VideoReactions'
 import YouTubeEmbed from './YouTubeEmbed'
 import { isPlaybackEventFromViewer } from './playbackEvent'
 import { shouldMuteForAutoplay } from './youtubeMedia'
+import { getDriveImportStatus, getDrivePlaybackUrl } from '../services/api'
 
 const HEARTBEAT_MS = 2000
 const ECHO_CLEAR_MS = 1000
@@ -19,7 +20,7 @@ interface PlayerProps {
   roomCode?: string
   mediaUrl?: string | null
   mediaId?: number
-  mediaType?: 'mp4' | 'youtube'
+  mediaType?: 'mp4' | 'youtube' | 'google_drive'
   youtubeVideoId?: string | null
   initialPlayback?: { position: number; playing: boolean } | null
   readOnly?: boolean
@@ -51,6 +52,7 @@ export default function Player({
   playerEvent,
   username,
   participantId,
+  roomCode,
   mediaUrl = null,
   mediaId,
   mediaType = 'mp4',
@@ -90,6 +92,8 @@ export default function Player({
   }, [])
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [drivePlaybackUrl, setDrivePlaybackUrl] = useState<string | null>(null)
+  const [driveImportStatus, setDriveImportStatus] = useState<{ status: string; progress_percent: number | null; message: string | null } | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [muted, setMuted] = useState(false)
   const [playBlocked, setPlayBlocked] = useState(false)
@@ -99,6 +103,42 @@ export default function Player({
   const latestPlaybackRef = useRef<PlaybackSnapshot | null>(null)
   const resumeAfterVisibilityRef = useRef(false)
   const initialSnapshotRef = useRef<typeof initialPlayback>(null)
+  const effectiveMediaUrl = mediaType === 'google_drive' ? drivePlaybackUrl : mediaUrl
+
+  useEffect(() => {
+    setDrivePlaybackUrl(null)
+    setDriveImportStatus(null)
+    if (mediaType !== 'google_drive' || !roomCode || !mediaId) return
+    let disposed = false
+    let timer: number | undefined
+    let refreshingUrl = false
+    let hasUrl = false
+    const poll = async () => {
+      try {
+        const status = await getDriveImportStatus(roomCode, mediaId)
+        if (disposed) return
+        setDriveImportStatus(status)
+        if (status.status === 'failed' || status.status === 'expired') {
+          setLoadError(status.message || (status.status === 'expired' ? 'O vídeo temporário expirou.' : 'Não foi possível preparar o vídeo.'))
+          return
+        }
+        if (status.status === 'ready' && !refreshingUrl) {
+          refreshingUrl = true
+          try {
+            const access = await getDrivePlaybackUrl(roomCode, mediaId)
+            if (!disposed) { hasUrl = true; setDrivePlaybackUrl(access.url) }
+          } finally { refreshingUrl = false }
+        }
+      } catch (error) {
+        if (!disposed && error instanceof Error && !/ainda está sendo preparado/i.test(error.message)) {
+          setDriveImportStatus((current) => current ?? { status: 'queued', progress_percent: null, message: null })
+        }
+      }
+      if (!disposed) timer = window.setTimeout(poll, hasUrl ? 8 * 60 * 1000 : 2200)
+    }
+    void poll()
+    return () => { disposed = true; if (timer) window.clearTimeout(timer) }
+  }, [mediaType, roomCode, mediaId])
 
   const suppressPlayRef = useRef(false)
   const suppressPauseRef = useRef(false)
@@ -445,7 +485,11 @@ export default function Player({
     setMuted(next)
   }
 
-  function handleSourceError() { setLoadError('Não foi possível carregar o vídeo desta sala. Verifique se o link MP4 está acessível.') }
+  function handleSourceError() {
+    setLoadError(mediaType === 'google_drive'
+      ? 'Não foi possível reproduzir a cópia temporária deste vídeo. Tente novamente ou peça ao anfitrião para selecionar outro arquivo.'
+      : 'Não foi possível carregar o vídeo desta sala. Verifique se o link MP4 está acessível.')
+  }
 
   return (
     <div
@@ -453,7 +497,13 @@ export default function Player({
       className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-fuchsia-300/35 bg-black shadow-[0_10px_40px_rgba(190,55,210,.13)]"
     >
       <div className={`group relative aspect-video w-full ${mediaType === 'youtube' ? 'min-h-[200px]' : ''}`}>
-      {!mediaUrl ? (
+      {mediaType === 'google_drive' && !effectiveMediaUrl ? (
+        <div role="status" className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-white/65">
+          <span className="h-8 w-8 rounded-full border-2 border-fuchsia-300/25 border-t-fuchsia-300 animate-spin" />
+          <span className="font-semibold text-white/85">{driveImportStatus?.status === 'importing' ? 'Preparando vídeo para a sala' : 'Aguardando preparação do vídeo'}</span>
+          <span>{driveImportStatus?.progress_percent != null ? `${driveImportStatus.progress_percent}% concluído` : 'A sala já está pronta. O player aparecerá assim que a cópia temporária for validada.'}</span>
+        </div>
+      ) : !effectiveMediaUrl ? (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-white/55">
           <span className="font-medium text-white/75">Nenhum vídeo selecionado</span>
           <span>Cole um link do YouTube na fila abaixo do player para começar a sessão.</span>
@@ -464,7 +514,7 @@ export default function Player({
         <video
           key={`${mediaUrl}:${retryCount}`}
           ref={attachMedia}
-          src={mediaUrl}
+          src={effectiveMediaUrl ?? undefined}
           controls={!readOnly}
           muted={muted}
           playsInline
@@ -473,7 +523,7 @@ export default function Player({
           className="h-full w-full"
         />
       )}
-      {mediaUrl && !loadError && <VideoReactions
+      {effectiveMediaUrl && !loadError && <VideoReactions
         reactions={reactions}
         hidden={reactionsHidden}
         onReact={onReact ?? (() => undefined)}
@@ -497,7 +547,7 @@ export default function Player({
       )}
       </div>
 
-      {mediaUrl && !loadError && (
+      {effectiveMediaUrl && !loadError && (
         <div className="order-first shrink-0 border-b border-white/10 bg-white/[0.025] px-3 py-3 sm:px-4">
           <div className="mb-2 flex min-w-0 items-center gap-2 text-[11px] text-white/80 sm:text-xs">
             <span className="shrink-0 tabular-nums" aria-label="Tempo decorrido e duração">

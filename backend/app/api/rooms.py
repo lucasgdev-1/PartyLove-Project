@@ -12,8 +12,9 @@ from app.services.room_service import (
     GuestNameUnavailableError,
     ParticipantBlockedError,
 )
-from app.models import Room, RoomParticipant, User
+from app.models import GoogleDriveConnection, Room, RoomParticipant, User
 from app.ws.rooms import manager
+from app.services import google_drive_service
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -58,7 +59,7 @@ def list_public_rooms(db: Session = Depends(get_db)) -> list[dict]:
             "host_name": room.host.username,
             "online_count": online_count,
             "media_title": media.title if media else None,
-            "media_provider": media.type if media and media.type in ("youtube", "mp4") else None,
+            "media_provider": media.type if media and media.type in ("youtube", "mp4", "google_drive") else None,
             "thumbnail_url": thumbnail_url,
             "created_at": room.created_at,
         })
@@ -71,7 +72,7 @@ def list_public_rooms(db: Session = Depends(get_db)) -> list[dict]:
     status_code=status.HTTP_201_CREATED,
     summary="Criar uma nova sala",
 )
-def create_room(
+async def create_room(
     payload: RoomCreate,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -82,8 +83,26 @@ def create_room(
     O campo host_name do payload é ignorado — a identidade vem do token,
     então trocar de nome não muda quem é o admin.
     """
+    drive_file = None
+    if payload.google_drive_file_id and payload.video_url:
+        raise HTTPException(status_code=422, detail="Escolha apenas um provedor de vídeo para a sala.")
+    if payload.google_drive_file_id:
+        if not payload.google_drive_consent:
+            raise HTTPException(status_code=422, detail="Confirme o consentimento para copiar temporariamente o vídeo selecionado para a sala.")
+        google_drive_service.require_integration_config()
+        connection = db.query(GoogleDriveConnection).filter_by(user_id=user.id, revoked_at=None).first()
+        if connection is None:
+            raise HTTPException(status_code=409, detail="Conecte sua conta Google novamente para usar este vídeo.")
+        from app.services.google_drive_service import refresh_access_token, fetch_drive_file
+        try:
+            token = await refresh_access_token(connection)
+            drive_file = await fetch_drive_file(payload.google_drive_file_id, token)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail="Não foi possível validar o vídeo do Google Drive.") from exc
+    elif payload.google_drive_consent:
+        raise HTTPException(status_code=422, detail="Selecione um vídeo do Google Drive antes de confirmar o consentimento.")
     try:
-        room = room_service.create_room(db, payload, user)
+        room = room_service.create_room(db, payload, user, drive_file=drive_file)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return room

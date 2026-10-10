@@ -262,7 +262,8 @@ def _get_playback(room_code: str) -> dict:
 def _serialize_media(media: Media, vote_count: int = 0) -> dict:
     return {
         "id": media.id,
-        "url": media.url,
+        # Do not expose a Drive source ID, signed storage URL, or private object key.
+        "url": None if media.type == "google_drive" else media.url,
         "type": media.type,
         "videoId": media.url.rsplit("v=", 1)[-1] if media.type == "youtube" else None,
         "title": media.title or media.url,

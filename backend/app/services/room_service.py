@@ -2,6 +2,9 @@ import secrets
 import string
 from sqlalchemy.orm import Session
 from app.models import User, Room, RoomParticipant, PlaybackState, Media
+from app.models.google_drive import DriveMediaImport
+from datetime import datetime, timedelta, timezone
+from app.core.config import settings
 from app.services.moderation_service import get_restriction
 from app.services.chat_service import create_chat_message, get_chat_history
 from app.schemas.room import RoomCreate
@@ -47,7 +50,7 @@ def get_or_create_user(db: Session, username: str) -> User:
     return user
 
 
-def create_room(db: Session, payload: RoomCreate, host_user: User) -> Room:
+def create_room(db: Session, payload: RoomCreate, host_user: User, drive_file: dict | None = None) -> Room:
     """Cria a sala com o anfitrião = usuário AUTENTICADO (conta).
 
     O campo host_name do payload é ignorado: a identidade do anfitrião
@@ -73,7 +76,28 @@ def create_room(db: Session, payload: RoomCreate, host_user: User) -> Room:
 
     selected_media = None
     media_provider = "mp4"
-    if payload.video_url:
+    if drive_file:
+        media_provider = "google_drive"
+        selected_media = Media(
+            room_id=room.id,
+            type="google_drive",
+            url="pending",
+            title=drive_file["name"][:200],
+        )
+        db.add(selected_media)
+        db.flush()
+        db.add(DriveMediaImport(
+            room_id=room.id,
+            media_id=selected_media.id,
+            selected_by_user_id=host_user.id,
+            source_file_id=drive_file["id"],
+            source_filename=drive_file["name"],
+            mime_type=drive_file["mime_type"],
+            size_bytes=drive_file["size_bytes"],
+            status="queued",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.MEDIA_TEMP_TTL_HOURS),
+        ))
+    elif payload.video_url:
         media_type, media_url, default_title = normalize_media_url(payload.video_url)
         media_provider = media_type
         selected_media = Media(

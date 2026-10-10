@@ -3,15 +3,15 @@ import { Check, Clapperboard, ExternalLink, Link2, ListVideo, Play, Plus, Thumbs
 
 export interface RoomMedia {
   id: number
-  url: string
-  type?: 'mp4' | 'youtube'
+  url: string | null
+  type?: 'mp4' | 'youtube' | 'google_drive'
   videoId?: string | null
   title: string
   votes: number
 }
 
 interface QueuePanelProps {
-  mediaProvider: 'youtube' | 'mp4'
+  mediaProvider: 'youtube' | 'mp4' | 'google_drive'
   current: RoomMedia | null
   currentDuration?: number
   items: RoomMedia[]
@@ -24,7 +24,7 @@ interface QueuePanelProps {
 
 export default function QueuePanel({ mediaProvider, current, items, currentDuration = 0, isHost, connected, onVote, onRemove, onPlayNext }: QueuePanelProps) {
   const youtubeRoom = mediaProvider === 'youtube'
-  const providerLabel = youtubeRoom ? 'YouTube' : 'MP4'
+  const providerLabel = youtubeRoom ? 'YouTube' : mediaProvider === 'google_drive' ? 'Google Drive' : 'MP4'
 
   return (
     <section className="overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#1c102b] via-[#130b20] to-[#0d0716] shadow-[0_16px_50px_rgba(0,0,0,0.18)] lg:flex-1" aria-label="Fila de reprodução">
@@ -109,7 +109,7 @@ function formatDuration(seconds: number) {
 }
 
 interface QueueAddPanelProps {
-  mediaProvider: 'youtube' | 'mp4'
+  mediaProvider: 'youtube' | 'mp4' | 'google_drive'
   canSuggest: boolean
   connected: boolean
   onAdd: (url: string, title: string) => void
@@ -119,7 +119,8 @@ export function QueueAddPanel({ mediaProvider, canSuggest, connected, onAdd }: Q
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
   const youtubeRoom = mediaProvider === 'youtube'
-  const providerLabel = youtubeRoom ? 'YouTube' : 'MP4'
+  const providerLabel = youtubeRoom ? 'YouTube' : mediaProvider === 'google_drive' ? 'Google Drive' : 'MP4'
+  const driveRoom = mediaProvider === 'google_drive'
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -141,7 +142,9 @@ export function QueueAddPanel({ mediaProvider, canSuggest, connected, onAdd }: Q
           Somente {providerLabel}
         </span>
       </div>
-      {canSuggest ? (
+      {driveRoom ? (
+        <p className="rounded-xl border border-white/10 bg-black/15 px-3 py-3 text-xs leading-5 text-white/50">A fila de vídeos do Google Drive ainda não está disponível nesta sala.</p>
+      ) : canSuggest ? (
         <form onSubmit={submit} className="space-y-2.5">
           <label className="relative block">
             <span className="sr-only">Link do vídeo</span>

@@ -16,6 +16,7 @@ dist/
 # Banco de dados local
 *.db
 *.sqlite3
+/backend/var/media/
 
 # Editor / IDE
 .vscode/

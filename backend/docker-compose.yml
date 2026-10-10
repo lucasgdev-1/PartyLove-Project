@@ -26,15 +26,56 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    env_file:
+      - .env
     environment:
       - DATABASE_URL=postgresql://watchparty:watchparty@db:5432/watchparty
-      - SECRET_KEY=change-me-to-a-very-secure-random-token-secret-key-32b
+      - SECRET_KEY=${SECRET_KEY:-change-me-to-a-very-secure-random-token-secret-key-32b}
       - DEBUG=true
+      - MEDIA_STORAGE_DRIVER=${MEDIA_STORAGE_DRIVER:-local}
+      - MEDIA_STORAGE_LOCAL_PATH=${MEDIA_STORAGE_LOCAL_PATH:-./var/media}
+      - MEDIA_MAX_FILE_BYTES=${MEDIA_MAX_FILE_BYTES:-524288000}
+      - MEDIA_TEMP_TTL_HOURS=${MEDIA_TEMP_TTL_HOURS:-24}
+      - MEDIA_PLAYBACK_URL_TTL_SECONDS=${MEDIA_PLAYBACK_URL_TTL_SECONDS:-600}
     ports:
       - "8000:8000"
     volumes:
       - .:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  drive-media-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: watchparty-drive-media-worker
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://watchparty:watchparty@db:5432/watchparty
+      SECRET_KEY: ${SECRET_KEY:-change-me-to-a-very-secure-random-token-secret-key-32b}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_PICKER_API_KEY: ${GOOGLE_PICKER_API_KEY:-}
+      GOOGLE_CLOUD_PROJECT_NUMBER: ${GOOGLE_CLOUD_PROJECT_NUMBER:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
+      OAUTH_TOKEN_ENCRYPTION_KEY: ${OAUTH_TOKEN_ENCRYPTION_KEY:-}
+      MEDIA_STORAGE_DRIVER: ${MEDIA_STORAGE_DRIVER:-local}
+      MEDIA_STORAGE_LOCAL_PATH: ${MEDIA_STORAGE_LOCAL_PATH:-./var/media}
+      MEDIA_STORAGE_ENDPOINT: ${MEDIA_STORAGE_ENDPOINT:-}
+      MEDIA_STORAGE_REGION: ${MEDIA_STORAGE_REGION:-auto}
+      MEDIA_STORAGE_BUCKET: ${MEDIA_STORAGE_BUCKET:-}
+      MEDIA_STORAGE_ACCESS_KEY_ID: ${MEDIA_STORAGE_ACCESS_KEY_ID:-}
+      MEDIA_STORAGE_SECRET_ACCESS_KEY: ${MEDIA_STORAGE_SECRET_ACCESS_KEY:-}
+      MEDIA_MAX_FILE_BYTES: ${MEDIA_MAX_FILE_BYTES:-524288000}
+      MEDIA_TEMP_TTL_HOURS: ${MEDIA_TEMP_TTL_HOURS:-24}
+      MEDIA_PLAYBACK_URL_TTL_SECONDS: ${MEDIA_PLAYBACK_URL_TTL_SECONDS:-600}
+    volumes:
+      - .:/app
+    command: python -m app.workers.drive_media_import
 
 volumes:
   postgres_data:
