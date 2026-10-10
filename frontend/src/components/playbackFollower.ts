@@ -4,6 +4,8 @@ export interface PlaybackSnapshot {
   sentAt?: number
 }
 
+const POSITION_CORRECTION_THRESHOLD_SECONDS = 0.5
+
 interface FollowerCallbacks {
   suppress: (type: 'play' | 'pause' | 'seek') => void
   onBlocked: (blocked: boolean) => void
@@ -13,6 +15,10 @@ export interface PlaybackMedia extends EventTarget {
   currentTime: number
   readonly duration: number
   readonly paused: boolean
+  /** True only when frames are actively playing; undefined for native video. */
+  readonly playing?: boolean
+  /** True while the provider is buffering an in-flight start. */
+  readonly buffering?: boolean
   readonly readyState: number
   muted: boolean
   play(): Promise<void>
@@ -40,21 +46,22 @@ export function createPlaybackFollower(video: PlaybackMedia, callbacks: Follower
 
   function flush() {
     if (disposed || !state || video.readyState < 1) return
+    const isPlaying = video.playing ?? !video.paused
     const elapsed = state.playing ? Math.max(0, (Date.now() - receivedAt) / 1000) : 0
     const position = Math.max(0, state.position + elapsed)
     const target = Number.isFinite(video.duration) ? Math.min(position, video.duration) : position
-    if (Math.abs(video.currentTime - target) > 1) {
+    if (Math.abs(video.currentTime - target) > POSITION_CORRECTION_THRESHOLD_SECONDS) {
       callbacks.suppress('seek')
       video.currentTime = target
     }
     if (!state.playing) {
-      if (!video.paused) {
+      if (isPlaying || video.buffering || !video.paused) {
         callbacks.suppress('pause')
         video.pause()
       }
       return
     }
-    if (!video.paused || playingPromise || blocked || retry !== undefined) return
+    if (isPlaying || playingPromise || blocked || retry !== undefined) return
     callbacks.suppress('play')
     playingPromise = true
     const requestGeneration = generation

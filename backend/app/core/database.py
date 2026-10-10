@@ -47,3 +47,22 @@ def init_db() -> None:
                 connection.execute(
                     text(f"ALTER TABLE room_moderation ADD COLUMN target_username {compiled_type}")
                 )
+        if inspector.has_table("rooms"):
+            columns = {column["name"] for column in inspector.get_columns("rooms")}
+            if "visibility" not in columns:
+                connection.execute(
+                    text("ALTER TABLE rooms ADD COLUMN visibility VARCHAR(20) NOT NULL DEFAULT 'public'")
+                )
+                connection.execute(
+                    text("UPDATE rooms SET visibility = CASE WHEN is_private THEN 'private' ELSE 'public' END")
+                )
+            if "media_provider" not in columns:
+                connection.execute(
+                    text("ALTER TABLE rooms ADD COLUMN media_provider VARCHAR(20) NOT NULL DEFAULT 'mp4'")
+                )
+                if inspector.has_table("media"):
+                    connection.execute(text(
+                        "UPDATE rooms SET media_provider = COALESCE(("
+                        "SELECT media.type FROM media WHERE media.room_id = rooms.id ORDER BY media.id LIMIT 1"
+                        "), 'mp4')"
+                    ))

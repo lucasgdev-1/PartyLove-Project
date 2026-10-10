@@ -12,6 +12,7 @@ interface UseRoomSocketResult {
 export function useRoomSocket(
   code: string,
   onMessage: (msg: any) => void,
+  enabled = true,
 ): UseRoomSocketResult {
   const [status, setStatus] = useState<SocketStatus>('connecting')
   const [onlineUsers, setOnlineUsers] = useState<string[]>([])
@@ -23,6 +24,11 @@ export function useRoomSocket(
   useEffect(() => {
     setOnlineUsers([])
     setStatus('connecting')
+    if (!enabled) {
+      wsRef.current?.close()
+      wsRef.current = null
+      return
+    }
     let disposed = false
 
     const buildUrl = () => {
@@ -81,7 +87,7 @@ export function useRoomSocket(
       wsRef.current?.close()
       wsRef.current = null
     }
-  }, [code])
+  }, [code, enabled])
 
   const send = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current

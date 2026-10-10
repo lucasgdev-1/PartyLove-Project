@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Eye, EyeOff, Volume2, VolumeX } from 'lucide-react'
+import { Eye, EyeOff, Volume2, VolumeX, Play } from 'lucide-react'
 import { createPlaybackFollower, PlaybackSnapshot, type PlaybackMedia } from './playbackFollower'
 import VideoReactions, { FloatingReaction } from './VideoReactions'
 import YouTubeEmbed from './YouTubeEmbed'
+import { isPlaybackEventFromViewer } from './playbackEvent'
+import { shouldMuteForAutoplay } from './youtubeMedia'
 
 const HEARTBEAT_MS = 2000
 const ECHO_CLEAR_MS = 1000
@@ -13,6 +15,7 @@ interface PlayerProps {
   send: (payload: Record<string, unknown>) => void
   playerEvent: any
   username: string
+  participantId?: string
   roomCode?: string
   mediaUrl?: string | null
   mediaId?: number
@@ -47,6 +50,7 @@ export default function Player({
   send,
   playerEvent,
   username,
+  participantId,
   mediaUrl = null,
   mediaId,
   mediaType = 'mp4',
@@ -66,13 +70,21 @@ export default function Player({
   reactionsEnabled = true,
 }: PlayerProps) {
   const videoRef = useRef<PlaybackMedia | null>(null)
+  const isHostRef = useRef(isHost)
+  isHostRef.current = isHost
+  const mediaTypeRef = useRef(mediaType)
+  mediaTypeRef.current = mediaType
+  const initialPlaybackRef = useRef(initialPlayback)
+  initialPlaybackRef.current = initialPlayback
   const [media, setMedia] = useState<PlaybackMedia | null>(null)
   const attachMedia = useCallback((next: PlaybackMedia | null) => {
     videoRef.current = next
     if (next) {
-      next.muted = false
+      const muteForRestore = mediaTypeRef.current === 'youtube'
+        && shouldMuteForAutoplay(isHostRef.current, initialPlaybackRef.current?.playing === true)
+      next.muted = muteForRestore
       if (next instanceof HTMLVideoElement) next.volume = 0.5
-      setMuted(false)
+      setMuted(muteForRestore)
     }
     setMedia(next)
   }, [])
@@ -83,6 +95,7 @@ export default function Player({
   const [playBlocked, setPlayBlocked] = useState(false)
   const [progress, setProgress] = useState({ currentTime: 0, duration: 0 })
   const followerRef = useRef<ReturnType<typeof createPlaybackFollower> | null>(null)
+  const autoplayRecoveryRef = useRef(false)
   const latestPlaybackRef = useRef<PlaybackSnapshot | null>(null)
   const resumeAfterVisibilityRef = useRef(false)
   const initialSnapshotRef = useRef<typeof initialPlayback>(null)
@@ -123,7 +136,26 @@ export default function Player({
     if (!video) return
     const follower = createPlaybackFollower(video, {
       suppress: armEcho,
-      onBlocked: setPlayBlocked,
+      onBlocked: (blocked) => {
+        setPlayBlocked(blocked)
+        if (!blocked) {
+          autoplayRecoveryRef.current = false
+          return
+        }
+
+        // A remotely started YouTube iframe is often rejected when it tries
+        // to autoplay with sound. Retry once muted after the rejected play
+        // promise settles; calling resume inside onAutoplayBlocked itself is
+        // too early because the follower still considers play in flight.
+        if (!autoplayRecoveryRef.current && !video.muted) {
+          autoplayRecoveryRef.current = true
+          video.muted = true
+          setMuted(true)
+          window.setTimeout(() => {
+            if (followerRef.current === follower) follower.resume()
+          }, 0)
+        }
+      },
     })
     followerRef.current = follower
     // A media change creates a new video element; retain the latest room state.
@@ -148,7 +180,8 @@ export default function Player({
   }, [initialPlayback])
 
   useEffect(() => {
-    if (!playerEvent || playerEvent.username === username || (playerEvent.mediaId != null && playerEvent.mediaId !== mediaId)) return
+    if (!playerEvent || isPlaybackEventFromViewer(playerEvent, participantId, username)
+      || (playerEvent.mediaId != null && playerEvent.mediaId !== mediaId)) return
     const previous = latestPlaybackRef.current
     const position = Number(playerEvent.position)
     switch (playerEvent.type) {
@@ -170,7 +203,7 @@ export default function Player({
         break
       }
     }
-  }, [playerEvent, username, mediaId])
+  }, [playerEvent, username, participantId, mediaId])
 
   useEffect(() => {
     if (mediaType !== 'youtube') return
@@ -301,15 +334,12 @@ export default function Player({
     video.addEventListener('loadedmetadata', publish)
     video.addEventListener('durationchange', publish)
     video.addEventListener('seeked', publish)
-    const autoplayBlocked = () => setPlayBlocked(true)
-    video.addEventListener('autoplayblocked', autoplayBlocked)
     publish()
     return () => {
       video.removeEventListener('timeupdate', handler)
       video.removeEventListener('loadedmetadata', publish)
       video.removeEventListener('durationchange', publish)
       video.removeEventListener('seeked', publish)
-      video.removeEventListener('autoplayblocked', autoplayBlocked)
     }
   }, [onProgress, media])
 
@@ -349,6 +379,7 @@ export default function Player({
     : syncStatus === 'loading' ? 'Carregando vídeo'
       : syncStatus === 'syncing' ? 'Sincronizando'
         : 'Sincronizado'
+  const needsGuestPlayback = readOnly && playBlocked && latestPlaybackRef.current?.playing === true && !!media?.paused
 
   // ── Atalhos de teclado (modo cinema) ─────────────────────────
   useEffect(() => {
@@ -419,7 +450,7 @@ export default function Player({
   return (
     <div
       ref={wrapRef}
-      className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black"
+      className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-fuchsia-300/35 bg-black shadow-[0_10px_40px_rgba(190,55,210,.13)]"
     >
       <div className={`group relative aspect-video w-full ${mediaType === 'youtube' ? 'min-h-[200px]' : ''}`}>
       {!mediaUrl ? (
@@ -428,7 +459,7 @@ export default function Player({
           <span>Cole um link do YouTube na fila abaixo do player para começar a sessão.</span>
         </div>
       ) : mediaType === 'youtube' && youtubeVideoId ? (
-        <YouTubeEmbed key={`${youtubeVideoId}:${retryCount}`} videoId={youtubeVideoId} readOnly={readOnly} onReady={attachMedia} onError={setLoadError} />
+        <YouTubeEmbed key={`${youtubeVideoId}:${retryCount}`} videoId={youtubeVideoId} readOnly={readOnly} autoplayMuted={shouldMuteForAutoplay(isHost, initialPlayback?.playing === true)} onReady={attachMedia} onError={setLoadError} />
       ) : (
         <video
           key={`${mediaUrl}:${retryCount}`}
@@ -448,6 +479,22 @@ export default function Player({
         onReact={onReact ?? (() => undefined)}
         enabled={reactionsEnabled}
       />}
+      {needsGuestPlayback && !loadError && (
+        <button
+          type="button"
+          onClick={() => followerRef.current?.resume()}
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/35 text-center backdrop-blur-[2px] transition hover:bg-black/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fuchsia-300"
+          aria-label="Iniciar o vídeo neste dispositivo"
+        >
+          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-party-gradient shadow-[0_0_35px_rgba(217,70,239,.35)]">
+            <Play className="ml-1 h-7 w-7 text-white" fill="currentColor" />
+          </span>
+          <span className="rounded-xl border border-white/15 bg-black/65 px-4 py-2.5 shadow-lg backdrop-blur-xl">
+            <span className="block text-sm font-semibold text-white">Iniciar reprodução neste dispositivo</span>
+            <span className="mt-1 block text-xs text-white/65">O navegador precisa da sua interação para liberar vídeo e áudio</span>
+          </span>
+        </button>
+      )}
       </div>
 
       {mediaUrl && !loadError && (
@@ -518,7 +565,7 @@ export default function Player({
         <button type="button" onClick={() => { setLoadError(null); setPlayBlocked(false); setRetryCount((value) => value + 1) }} className="rounded-lg border border-white/15 px-3 py-1.5 text-white/80 hover:bg-white/10">Tentar novamente</button>
       </div>}
 
-      {playBlocked && !loadError && (
+      {playBlocked && !loadError && !readOnly && (
         <div className="flex items-center justify-center border-t border-white/10 p-3">
           <button
             className="btn-primary"

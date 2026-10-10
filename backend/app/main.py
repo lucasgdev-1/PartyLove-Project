@@ -6,6 +6,7 @@ from app.core.config import settings
 from app.core.database import init_db
 from app.api.rooms import router as rooms_router
 from app.api.auth import router as auth_router
+from app.api.youtube import router as youtube_router
 from app.ws.rooms import ws_router
 
 @asynccontextmanager
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
 
     application.include_router(rooms_router)
     application.include_router(auth_router)
+    application.include_router(youtube_router)
     application.include_router(ws_router)
 
     @application.get("/", tags=["Healthcheck"])

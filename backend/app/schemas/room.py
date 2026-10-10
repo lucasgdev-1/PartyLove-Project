@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -14,6 +14,12 @@ class RoomCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     host_name: str = Field(default="", max_length=50)
     is_private: bool = False
+    video_url: Optional[str] = Field(default=None, max_length=500)
+    video_title: Optional[str] = Field(default=None, max_length=200)
+
+
+class RoomVisibilityUpdate(BaseModel):
+    visibility: Literal["public", "private", "friends"]
 
 
 class RoomJoin(BaseModel):
@@ -38,9 +44,24 @@ class RoomOut(BaseModel):
     name: str
     host_id: int
     is_private: bool
+    media_provider: str = "mp4"
+    visibility: str = "public"
     created_at: datetime
     expires_at: Optional[datetime] = None
     participants: List[RoomParticipantOut] = []
+
+
+class PublicRoomOut(BaseModel):
+    """Dados públicos mínimos para descobrir salas que estão online."""
+
+    code: str
+    name: str
+    host_name: str
+    online_count: int
+    media_title: Optional[str] = None
+    media_provider: Optional[Literal["youtube", "mp4"]] = None
+    thumbnail_url: Optional[str] = None
+    created_at: datetime
 
 
 class RoomJoinOut(RoomOut):

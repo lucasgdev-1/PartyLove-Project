@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import math
 import time
 from uuid import uuid4
@@ -14,6 +15,7 @@ from app.services.moderation_service import get_blocked_participants, get_restri
 from app.services.media_url import normalize_media_url
 
 ws_router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # Janela de "graça" para reconexão (F5, HMR, StrictMode no dev):
 # se o MESMO usuário reconectar dentro deste tempo, a troca de socket é
@@ -56,6 +58,13 @@ class ConnectionManager:
         for conn, name, connected_identity in list(room):
             if connected_identity == identity:
                 room.discard((conn, name, connected_identity))
+                try:
+                    # A page refresh replaces the socket identity. Close the
+                    # old connection too, or its still-running receive loop
+                    # can publish stale playback after the replacement joined.
+                    await conn.close(code=4001, reason="Sessão substituída por uma reconexão")
+                except Exception:
+                    pass
         room.add((websocket, username, identity))
         if participant:
             self._participants[(room_code, identity)] = participant
@@ -168,12 +177,20 @@ class ConnectionManager:
             return []
         return [username for _, username, _ in room]
 
+    def is_current_connection(self, room_code: str, websocket: WebSocket, identity: str) -> bool:
+        room = self._rooms.get(room_code, set())
+        return any(conn is websocket and connected_identity == identity for conn, _, connected_identity in room)
+
     def online_participants(self, room_code: str) -> list[dict]:
         return [
             self._participants[(room_code, identity)]
             for _, _, identity in self._rooms.get(room_code, set())
             if (room_code, identity) in self._participants
         ]
+
+    def online_room_codes(self) -> list[str]:
+        """Room codes with at least one active WebSocket identity."""
+        return [code for code, sockets in self._rooms.items() if sockets]
 
     async def disconnect_identity(self, room_code: str, identity: str, reason: str) -> str | None:
         room = self._rooms.get(room_code, set())
@@ -345,8 +362,16 @@ def _clamp_stale_position(room_code: str, data: dict) -> dict:
     except (TypeError, ValueError):
         return data
 
-    current_pos = current["position"]
-    if current_pos - sent_pos > CLAMP_TOLERANCE_SECONDS:
+    # Compare against the server-projected playhead, not the last heartbeat's
+    # stored position. Otherwise every accepted host heartbeat can reset the
+    # running clock by up to the heartbeat interval and leave viewers behind.
+    current_pos = _get_playback(room_code)["position"]
+    # Ordinary controller heartbeats arrive every two seconds; allowing a
+    # 1.5s regression on each one visibly drifts viewers behind the host.
+    # Tighten only active playback heartbeats. Explicit seeks still bypass this
+    # function, so intentional backward jumps remain available.
+    tolerance = 0.35 if data.get("type") == "player_sync" and current["playing"] else CLAMP_TOLERANCE_SECONDS
+    if current_pos - sent_pos > tolerance:
         # Cliente está bem atrás do grupo → usa a posição atual do grupo
         data = dict(data)
         data["position"] = current_pos
@@ -494,6 +519,8 @@ async def ws_room(
     try:
         while True:
             data = await websocket.receive_json()
+            if not manager.is_current_connection(code, websocket, identity_id):
+                break
             if not isinstance(data, dict):
                 continue
 
@@ -658,6 +685,14 @@ async def ws_room(
                             "message": str(exc),
                         })
                         continue
+                    if media_type != room.media_provider:
+                        provider_name = "YouTube" if room.media_provider == "youtube" else "MP4"
+                        accepted = "links do YouTube" if room.media_provider == "youtube" else "URLs diretas de MP4"
+                        await manager.send_json(websocket, {
+                            "type": "queue_error",
+                            "message": f"Esta sala usa o player {provider_name}. Adicione somente {accepted}.",
+                        })
+                        continue
                     media = Media(
                         room_id=room.id,
                         type=media_type,
@@ -674,6 +709,12 @@ async def ws_room(
                         continue
                     media = db.query(Media).filter(Media.id == media_id, Media.room_id == room.id).first()
                     if not media:
+                        continue
+                    if media.type != room.media_provider:
+                        await manager.send_json(websocket, {
+                            "type": "queue_error",
+                            "message": "Este vídeo não é compatível com o player escolhido para a sala.",
+                        })
                         continue
                     vote = db.query(QueueVote).filter(
                         QueueVote.room_id == room.id,
@@ -707,6 +748,12 @@ async def ws_room(
                         continue
                     media = db.query(Media).filter(Media.id == media_id, Media.room_id == room.id).first()
                     if not media:
+                        continue
+                    if media.type != room.media_provider:
+                        await manager.send_json(websocket, {
+                            "type": "queue_error",
+                            "message": "Este vídeo não é compatível com o player escolhido para a sala.",
+                        })
                         continue
                     playback = db.query(PlaybackState).filter(PlaybackState.room_id == room.id).first()
                     if playback is None:
@@ -831,6 +878,11 @@ async def ws_room(
                 data["mediaId"] = persisted.media_id
                 data["position"] = position
                 data["username"] = username
+                # Usernames are display data and are not unique for guests (or
+                # even guaranteed unique across different sessions). Include
+                # the server-verified socket identity so each client can tell
+                # its own echoed control from another participant's control.
+                data["actorId"] = identity_id
                 current_host_id = db.query(Room.host_id).filter(Room.id == room.id).scalar()
                 data["role"] = "host" if current_host_id == user.id else "guest"
                 data["sentAt"] = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -853,6 +905,12 @@ async def ws_room(
                 persisted.playing = state["playing"]
                 persisted.updated_at = datetime.now(timezone.utc)
                 db.commit()
+                # Relay the authoritative playhead at server receipt time.
+                # The sender's position predates network transit; using it raw
+                # makes every viewer start that much behind after reconnect.
+                data["position"] = state["position"]
+                data["playing"] = state["playing"]
+                data["sentAt"] = int(datetime.now(timezone.utc).timestamp() * 1000)
 
             # ── Repasse para os demais ───────────────────────────────
             # Playback confirmations also go to the sender so its room clock
@@ -862,7 +920,7 @@ async def ws_room(
     except WebSocketDisconnect:
         pass
     except Exception:
-        pass
+        logger.exception("WebSocket room handler failed for room %s", code)
     finally:
         disconnected = manager.disconnect(code, websocket)
         if disconnected:

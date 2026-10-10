@@ -1,3 +1,5 @@
+import { resolveRoomSocketToken } from './roomSocketAuth'
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, '') || '/api'
 const TOKEN_KEY = 'loveparty_token'
 const USERNAME_KEY = 'loveparty_username'
@@ -7,7 +9,7 @@ export function guestRoomTokenKey(code: string): string {
 }
 
 export function getRoomSocketToken(code: string): string | null {
-  return sessionStorage.getItem(guestRoomTokenKey(code)) ?? getToken()
+  return resolveRoomSocketToken(getToken(), sessionStorage.getItem(guestRoomTokenKey(code)))
 }
 
 export function getToken(): string | null {
@@ -63,16 +65,38 @@ export interface Room {
   name: string
   host_id: number
   is_private: boolean
+  media_provider: 'youtube' | 'mp4'
+  visibility: 'public' | 'private' | 'friends'
   created_at: string
   expires_at: string | null
   participants: RoomParticipant[]
   guest_token?: string | null
 }
 
+export interface PublicRoom {
+  code: string
+  name: string
+  host_name: string
+  online_count: number
+  media_title: string | null
+  media_provider: 'youtube' | 'mp4' | null
+  thumbnail_url: string | null
+  created_at: string
+}
+
 export interface CreateRoomPayload {
   name: string
   host_name?: string
   is_private: boolean
+  video_url?: string
+  video_title?: string
+}
+
+export interface YouTubeSearchResult {
+  id: string
+  title: string
+  channel: string
+  thumbnail: string
 }
 
 export interface UpdateProfilePayload {
@@ -174,6 +198,11 @@ export async function getRoom(code: string): Promise<Room> {
   return handle<Room>(res)
 }
 
+export async function getPublicRooms(signal?: AbortSignal): Promise<PublicRoom[]> {
+  const res = await fetch(`${API_BASE}/rooms/public`, { signal })
+  return handle<PublicRoom[]>(res)
+}
+
 export async function joinRoom(code: string, guestName: string): Promise<Room> {
   const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
   const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/join`, {
@@ -206,4 +235,24 @@ async function handle<T>(res: Response): Promise<T> {
     throw new Error('Erro na requisição')
   }
   return res.json() as Promise<T>
+}
+
+export async function searchYouTube(query: string): Promise<YouTubeSearchResult[]> {
+  const res = await fetch(`${API_BASE}/youtube/search?query=${encodeURIComponent(query.trim())}`, {
+    headers: await authHeaders(),
+  })
+  return handle<YouTubeSearchResult[]>(res)
+}
+
+export async function updateRoomVisibility(
+  code: string,
+  visibility: 'public' | 'private',
+): Promise<Room> {
+  const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
+  const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/visibility`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ visibility }),
+  })
+  return handle<Room>(res)
 }

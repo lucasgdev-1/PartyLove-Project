@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Send, LogOut, Smile, ArrowDown } from 'lucide-react'
+import { Send, LogOut, Smile, ArrowDown, MessageCircle } from 'lucide-react'
 import EmojiPicker from './EmojiPicker'
 
 export interface ChatMention { userId: number; label: string; start: number; end: number }
@@ -146,7 +146,7 @@ export default function ChatPanel({ messages, currentUsername, currentUserId, pa
         atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
         if (atBottomRef.current) setNewMessages(0)
       }} className="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-2">
-        {!messages.length ? <div className="py-8 text-center text-xs text-white/30">Nenhuma mensagem ainda — comece você!</div> : messages.map((message) => {
+        {!messages.length ? <div className="flex h-full min-h-44 flex-col items-center justify-center px-4 py-8 text-center"><span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-fuchsia-300/25 bg-fuchsia-300/[0.06] text-fuchsia-300/80"><MessageCircle className="h-6 w-6" /></span><p className="text-xs font-medium text-white/65">Nenhuma mensagem ainda</p><p className="mt-1 text-[11px] leading-relaxed text-white/40">Seja a primeira pessoa a conversar com a galera! <span className="text-fuchsia-300">♥</span></p></div> : messages.map((message) => {
           if (message.system) return <div key={message.id} className="flex items-center justify-center gap-1.5 py-0.5"><LogOut className="h-3 w-3 text-white/25" /><span className="text-center text-[11px] italic text-white/35">{message.content}</span></div>
           const mine = message.userId !== undefined ? message.userId === currentUserId : message.username === currentUsername
           const mentioned = message.mentions?.some((mention) => mention.userId === currentUserId)

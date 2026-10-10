@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+.landing-navbar-inner { height: 60px; }
+@media (min-width: 1200px) {
+  .landing-navbar-inner { max-width: none; padding-inline: 14.4vw; }
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -11,6 +16,23 @@
   }
   ::selection {
     @apply bg-fuchsia-500/40 text-white;
+  }
+}
+
+.room-layout-grid {
+  grid-template-areas:
+    "player"
+    "session"
+    "sidebar"
+    "add";
+}
+
+@media (min-width: 1024px) {
+  .room-layout-grid {
+    grid-template-areas:
+      "player sidebar"
+      "session add";
+    grid-template-rows: var(--room-player-height, auto) auto;
   }
 }
 

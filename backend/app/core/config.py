@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     )
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+
     # Cross-Origin Resource Sharing
     CORS_ORIGINS: List[str] = ["http://localhost:5173"]
 

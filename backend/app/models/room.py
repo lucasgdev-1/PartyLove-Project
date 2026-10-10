@@ -13,6 +13,9 @@ class Room(Base):
     name = Column(String(100), nullable=False)
     host_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     is_private = Column(Boolean, nullable=False, default=False)
+    media_provider = Column(String(20), nullable=False, default="mp4")
+    # Extensible visibility values support the future friends system.
+    visibility = Column(String(20), nullable=False, default="public")
     created_at = Column(
         DateTime,
         nullable=False,

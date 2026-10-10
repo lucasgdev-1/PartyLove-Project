@@ -1,10 +1,11 @@
 import secrets
 import string
 from sqlalchemy.orm import Session
-from app.models import User, Room, RoomParticipant, PlaybackState
+from app.models import User, Room, RoomParticipant, PlaybackState, Media
 from app.services.moderation_service import get_restriction
 from app.services.chat_service import create_chat_message, get_chat_history
 from app.schemas.room import RoomCreate
+from app.services.media_url import normalize_media_url
 
 
 class RoomNotFoundError(Exception):
@@ -58,6 +59,7 @@ def create_room(db: Session, payload: RoomCreate, host_user: User) -> Room:
         name=payload.name,
         host_id=host_user.id,
         is_private=payload.is_private,
+        visibility="private" if payload.is_private else "public",
     )
     db.add(room)
     db.flush()
@@ -69,8 +71,25 @@ def create_room(db: Session, payload: RoomCreate, host_user: User) -> Room:
     )
     db.add(participant)
 
+    selected_media = None
+    media_provider = "mp4"
+    if payload.video_url:
+        media_type, media_url, default_title = normalize_media_url(payload.video_url)
+        media_provider = media_type
+        selected_media = Media(
+            room_id=room.id,
+            type=media_type,
+            url=media_url,
+            title=payload.video_title.strip()[:200] if payload.video_title and payload.video_title.strip() else default_title,
+        )
+        db.add(selected_media)
+        db.flush()
+
+    room.media_provider = media_provider
+
     playback = PlaybackState(
         room_id=room.id,
+        media_id=selected_media.id if selected_media else None,
         position=0.0,
         playing=False,
     )
@@ -105,13 +124,16 @@ def join_room(
     if not room:
         raise RoomNotFoundError(f"Sala com código '{code}' não encontrada")
 
+    if room.visibility == "friends":
+        raise GuestNotAllowedError("Salas somente para amigos ainda não estão disponíveis")
+
     if user is not None:
         restriction = get_restriction(db, room.id, user_id=user.id)
         if restriction and restriction.is_blocked:
             raise ParticipantBlockedError("Você foi removido desta sala pelo anfitrião")
 
     if user is None:
-        if room.is_private:
+        if room.visibility != "public":
             raise GuestNotAllowedError(
                 "Convidados só podem entrar em salas públicas"
             )

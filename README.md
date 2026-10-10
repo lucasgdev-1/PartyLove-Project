@@ -35,6 +35,12 @@ npm run dev
 
 Abra `http://localhost:5173`. O Vite encaminha as chamadas `/api` e `/ws` para o backend local na porta 8000.
 
+### Busca de vídeos do YouTube na criação da sala
+
+Em **Criar sala → YouTube**, busque pelo nome do vídeo e selecione um resultado sem sair do LoveParty. O backend usa `yt-dlp` somente para ler resultados de busca públicos, sem baixar o vídeo e sem chave de API. A reprodução continua no player incorporado do YouTube. A opção **Já tenho o link de um vídeo** permanece como alternativa caso a busca esteja temporariamente indisponível.
+
+Após atualizar as dependências, na pasta `backend`, rode `docker compose up -d --build backend` para instalar `yt-dlp` no container.
+
 ## Testes e build
 
 ```powershell
@@ -43,12 +49,13 @@ npm test
 npm run build
 ```
 
-Os testes do backend ficam em `backend/tests`. Execute-os com `pytest` a partir da pasta `backend`, após instalar as dependências de desenvolvimento necessárias.
+Os testes do backend ficam em `backend/tests`. Com o Docker em execução, rode `docker compose exec backend python -m unittest discover -s tests` a partir da pasta `backend`.
 
 ## Recursos
 
 - Salas públicas e privadas com código de convite.
 - Reprodução sincronizada de vídeos MP4 e do YouTube.
+- Busca e seleção de vídeos do YouTube dentro da criação da sala.
 - Presença, chat em tempo real, menções e reações.
 - Fila de vídeos com votação para o próximo item.
 - Controles de anfitrião, moderação e retomada de sessão.

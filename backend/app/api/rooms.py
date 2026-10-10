@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import create_guest_room_token, decode_access_token
 from app.api.deps import bearer_scheme, get_current_user
-from app.schemas.room import RoomCreate, RoomJoin, RoomJoinOut, RoomOut
+from app.schemas.room import PublicRoomOut, RoomCreate, RoomJoin, RoomJoinOut, RoomOut, RoomVisibilityUpdate
 from app.services import room_service
 from app.services.room_service import (
     RoomNotFoundError,
@@ -12,9 +12,57 @@ from app.services.room_service import (
     GuestNameUnavailableError,
     ParticipantBlockedError,
 )
-from app.models import RoomParticipant, User
+from app.models import Room, RoomParticipant, User
+from app.ws.rooms import manager
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
+
+
+@router.get(
+    "/public",
+    response_model=list[PublicRoomOut],
+    summary="Listar salas públicas ao vivo",
+)
+def list_public_rooms(db: Session = Depends(get_db)) -> list[dict]:
+    """Expose only public rooms with at least one currently connected person."""
+    active_codes = manager.online_room_codes()
+    if not active_codes:
+        return []
+    rooms = (
+        db.query(Room)
+        .filter(Room.visibility == "public", Room.code.in_(active_codes))
+        .order_by(Room.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    results = []
+    for room in rooms:
+        # Presence is intentionally live-only. Old public room rows remain
+        # joinable by code, but do not appear as active sessions on the home page.
+        participants = manager.online_participants(room.code)
+        online_count = len({item.get("id") for item in participants if item.get("id")})
+        if online_count == 0:
+            continue
+
+        playback = room.playback_state
+        media = playback.media if playback and playback.media_id else None
+        thumbnail_url = None
+        if media and media.type == "youtube":
+            video_id = media.url.rsplit("v=", 1)[-1].split("&", 1)[0]
+            if len(video_id) == 11:
+                thumbnail_url = f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+
+        results.append({
+            "code": room.code,
+            "name": room.name,
+            "host_name": room.host.username,
+            "online_count": online_count,
+            "media_title": media.title if media else None,
+            "media_provider": media.type if media and media.type in ("youtube", "mp4") else None,
+            "thumbnail_url": thumbnail_url,
+            "created_at": room.created_at,
+        })
+    return results
 
 
 @router.post(
@@ -34,7 +82,10 @@ def create_room(
     O campo host_name do payload é ignorado — a identidade vem do token,
     então trocar de nome não muda quem é o admin.
     """
-    room = room_service.create_room(db, payload, user)
+    try:
+        room = room_service.create_room(db, payload, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return room
 
 
@@ -55,7 +106,7 @@ def get_room(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Sala não encontrada",
         )
-    if room.is_private:
+    if room.visibility != "public":
         payload = decode_access_token(credentials.credentials) if credentials else None
         if not payload or payload.get("actor") == "guest":
             raise HTTPException(status_code=403, detail="Acesso restrito aos participantes da sala")
@@ -76,6 +127,40 @@ def get_room(
         )
         if participant is None:
             raise HTTPException(status_code=403, detail="Entre na sala para ver seus detalhes")
+    return room
+
+
+@router.patch(
+    "/{code}/visibility",
+    response_model=RoomOut,
+    summary="Alterar a visibilidade da sala",
+)
+async def update_room_visibility(
+    code: str,
+    payload: RoomVisibilityUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> RoomOut:
+    room = room_service.get_room_by_code(db, code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala não encontrada")
+    participant = db.query(RoomParticipant).filter(
+        RoomParticipant.room_id == room.id,
+        RoomParticipant.user_id == user.id,
+    ).first()
+    if room.host_id != user.id or participant is None or participant.role != "host":
+        raise HTTPException(status_code=403, detail="Somente o anfitrião pode alterar a privacidade")
+    if payload.visibility == "friends":
+        raise HTTPException(status_code=409, detail="Salas somente para amigos ainda não estão disponíveis")
+    room.visibility = payload.visibility
+    room.is_private = payload.visibility == "private"
+    db.commit()
+    db.refresh(room)
+    await manager.broadcast_to_room(code.upper(), {
+        "type": "room_visibility_updated",
+        "visibility": room.visibility,
+        "is_private": room.is_private,
+    })
     return room
 
 

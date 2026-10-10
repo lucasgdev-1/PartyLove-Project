@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { PlaybackMedia } from './playbackFollower'
-import { YouTubeMedia, type YouTubePlayer } from './youtubeMedia'
+import { cueYouTubeFrame, prepareYouTubePlayer, YouTubeMedia, type YouTubePlayer } from './youtubeMedia'
 
 interface YouTubeApi {
   Player: new (element: HTMLElement, options: {
@@ -59,15 +59,19 @@ function errorMessage(code: number) {
 interface Props {
   videoId: string
   readOnly: boolean
+  autoplayMuted: boolean
   onReady: (media: PlaybackMedia | null) => void
   onError: (message: string) => void
 }
 
-export default function YouTubeEmbed({ videoId, readOnly, onReady, onError }: Props) {
+export default function YouTubeEmbed({ videoId, readOnly, autoplayMuted, onReady, onError }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const autoplayMutedRef = useRef(autoplayMuted)
+  autoplayMutedRef.current = autoplayMuted
   useEffect(() => {
     let disposed = false
     let player: YouTubePlayer | null = null
+    let mount: HTMLDivElement | null = null
     let media: YouTubeMedia | null = null
     let ready = false
     const readyTimeout = setTimeout(() => {
@@ -75,27 +79,26 @@ export default function YouTubeEmbed({ videoId, readOnly, onReady, onError }: Pr
     }, 25000)
     void loadYouTubeApi().then((api) => {
       if (disposed || !containerRef.current) return
-      const mount = document.createElement('div')
+      mount = document.createElement('div')
       containerRef.current.appendChild(mount)
       player = new api.Player(mount, {
         width: '100%', height: '100%', videoId,
-        playerVars: { playsinline: 1, controls: readOnly ? 0 : 1, disablekb: 1, origin: window.location.origin, rel: 0 },
+        playerVars: { autoplay: 0, playsinline: 1, controls: readOnly ? 0 : 1, disablekb: 1, origin: window.location.origin, rel: 0 },
         events: {
           onReady: ({ target }) => {
             if (disposed) return
             ready = true
             clearTimeout(readyTimeout)
-            target.setVolume(50)
-            target.unMute()
             const iframe = target.getIframe()
             iframe.title = 'Vídeo do YouTube na sala'
             iframe.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
             iframe.referrerPolicy = 'strict-origin-when-cross-origin'
+            // Prepare the paused frame before handing the media to Player; a
+            // reloaded paused room otherwise can remain UNSTARTED and black.
+            cueYouTubeFrame(target, videoId)
+            prepareYouTubePlayer(target, autoplayMutedRef.current)
             media = new YouTubeMedia(target)
             onReady(media)
-            // Force a paused iframe into the CUED state. This both loads its
-            // poster/frame and lets the room follower apply a restored seek.
-            target.cueVideoById(videoId)
           },
           onStateChange: ({ data }) => media?.onStateChange(data),
           onAutoplayBlocked: () => media?.onAutoplayBlocked(),
@@ -111,7 +114,8 @@ export default function YouTubeEmbed({ videoId, readOnly, onReady, onError }: Pr
       onReady(null)
       media?.dispose()
       player?.destroy()
+      mount?.remove()
     }
   }, [videoId, readOnly, onReady, onError])
-  return <div ref={containerRef} className="h-full w-full" />
+  return <div ref={containerRef} className={`h-full w-full ${readOnly ? 'pointer-events-none' : ''}`} />
 }

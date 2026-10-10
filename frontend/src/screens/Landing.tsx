@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { LogIn } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Hero from '../components/Hero'
+import PublicRooms from '../components/PublicRooms'
 import Features from '../components/Features'
 import HowItWorks from '../components/HowItWorks'
 import Footer from '../components/Footer'
@@ -14,6 +15,7 @@ export default function Landing() {
       <Navbar />
       <main className="relative z-10">
         <Hero />
+        <PublicRooms />
         <Features />
         <HowItWorks />
 

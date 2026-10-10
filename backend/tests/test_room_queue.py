@@ -56,7 +56,7 @@ class RoomSocketFixture:
                 User(id=3, username="Guest", password_hash=None),
             ])
             db.flush()
-            db.add(Room(id=1, code="TEST", name="Test", host_id=1, is_private=False))
+            db.add(Room(id=1, code="TEST", name="Test", host_id=1, is_private=False, media_provider="youtube"))
             db.flush()
             db.add_all([RoomParticipant(room_id=1, user_id=i, role="host" if i == 1 else "guest") for i in (1, 2, 3)])
             db.add(PlaybackState(room_id=1, position=0, playing=False))
@@ -104,6 +104,34 @@ class RoomSocketFixture:
         return changed
 
 class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_reconnecting_same_identity_closes_the_previous_socket(self):
+        manager = rooms.ConnectionManager()
+        first = Socket()
+        second = Socket()
+        await manager.connect("TEST", first, "Host", "user:1", {"id": "user:1"})
+        await manager.connect("TEST", second, "Host", "user:1", {"id": "user:1"})
+
+        replaced = await asyncio.wait_for(first.outgoing.get(), timeout=1)
+        self.assertEqual(replaced["type"], "closed")
+        self.assertEqual(replaced["code"], 4001)
+        self.assertEqual(manager.online_usernames("TEST"), ["Host"])
+
+    async def test_replaced_socket_cannot_publish_a_stale_queue_command(self):
+        old_socket, _ = await self.connect("host")
+        current_socket, _ = await self.connect("host")
+
+        await old_socket.incoming.put({
+            "type": "queue_add",
+            "url": "https://youtu.be/M7lc1UVf-VE",
+            "title": "stale command",
+        })
+        await asyncio.sleep(0.05)
+        with self.sessions() as db:
+            self.assertEqual(db.query(Media).count(), 0)
+
+        media_id = await self.add(current_socket, title="current command")
+        self.assertIsInstance(media_id, int)
+
     async def test_youtube_queue_and_play_pause_reach_guest(self):
         host, _ = await self.connect("host")
         guest, _ = await self.connect("guest")
@@ -120,6 +148,17 @@ class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(message["position"], 12)
             self.assertEqual(message["mediaId"], media_id)
             self.assertEqual(message["username"], "Host")
+
+    async def test_guest_joining_after_host_started_gets_current_media_and_playhead(self):
+        host, _ = await self.connect("host")
+        media_id = await self.add(host)
+        await self.start(host, media_id)
+
+        _, state = await self.connect("guest")
+
+        self.assertEqual(state["queue"]["current"]["id"], media_id)
+        self.assertEqual(state["queue"]["current"]["videoId"], "M7lc1UVf-VE")
+        self.assertTrue(state["playback"]["playing"])
 
     async def test_stale_other_participant_heartbeat_cannot_undo_pause(self):
         host, _ = await self.connect("host")
@@ -196,7 +235,7 @@ class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
     async def test_switching_media_drops_old_events_and_does_not_requeue_previous_video(self):
         host, _ = await self.connect("host")
         first = await self.add(host, title="First")
-        second = await self.add(host, "https://example.com/film.mp4", title="Second")
+        second = await self.add(host, "https://youtube.com/watch?v=dQw4w9WgXcQ", title="Second")
         await self.start(host, first)
         await self.start(host, second)
         await host.incoming.put({"type": "player_pause", "mediaId": first, "position": 99})

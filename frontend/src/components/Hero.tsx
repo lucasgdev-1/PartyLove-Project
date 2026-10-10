@@ -1,68 +1,40 @@
 import { Link } from 'react-router-dom'
-import { Users, MessageSquare, Play, Sparkles } from 'lucide-react'
+import { Heart, Play, Sparkles, UsersRound } from 'lucide-react'
+import './Hero.css'
+
+const messages = [
+  { name: 'Mari', text: 'Que cena! 😍', initial: 'M', tone: 'rose' },
+  { name: 'Lucas', text: 'Tô arrepiado aqui!', initial: 'L', tone: 'blue' },
+  { name: 'Ana', text: 'Isso aqui é cinema! 🔥', initial: 'A', tone: 'pink' },
+  { name: 'Pedro', text: 'Assistindo junto é outra vibe 💜', initial: 'P', tone: 'violet' },
+] as const
 
 export default function Hero() {
   return (
-    <section className="relative overflow-hidden">
-      <div className="pointer-events-none absolute -top-40 left-1/2 h-[500px] w-[800px] -translate-x-1/2 rounded-full bg-fuchsia-600/20 blur-[120px]" />
-      <div className="pointer-events-none absolute right-0 top-40 h-[300px] w-[300px] rounded-full bg-blue-600/20 blur-[100px]" />
+    <section className="landing-hero" aria-labelledby="landing-hero-title">
+      <img className="landing-hero-scene" src="/cinema-party-hero-v2.png" alt="" fetchPriority="high" />
+      <div className="landing-hero-shade" aria-hidden="true" />
 
-      <div className="container-party relative flex flex-col items-center pb-24 pt-20 text-center lg:pt-28">
-        <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-medium text-white/70">
-          <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
-          Filmes, séries e festas em sincronia
-        </span>
-
-        <h1 className="font-display max-w-3xl text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
-          Assista junto. <span className="text-gradient">Sinta junto.</span>
-        </h1>
-
-        <p className="mt-6 max-w-xl text-base text-white/60 sm:text-lg">
-          Crie uma sala, convide seus amigos e aperte o play. Todo mundo assiste
-          o mesmo momento — com chat em tempo real, sem perder nenhuma reação.
-        </p>
-
-        <div className="mt-9 flex flex-col items-center gap-3 sm:flex-row">
-          <Link to="/create" className="btn-primary">
-            <Play className="h-4 w-4" fill="currentColor" />
-            Criar uma sala
-          </Link>
-          <Link to="/join" className="btn-ghost-hero">
-            <Users className="h-4 w-4 text-fuchsia-300" />
-            <span className="btn-ghost-text">Entrar em uma sala</span>
-          </Link>
-        </div>
-
-        <div className="mt-16 grid w-full max-w-4xl grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="glass-card flex items-center gap-4 p-5 text-left">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-purple-500/20 text-purple-300">
-              <Play className="h-5 w-5" fill="currentColor" />
-            </span>
-            <div>
-              <p className="font-semibold">Sincronizado</p>
-              <p className="text-sm text-white/50">Play, pause e seek na mesma hora</p>
-            </div>
-          </div>
-          <div className="glass-card flex items-center gap-4 p-5 text-left">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300">
-              <MessageSquare className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="font-semibold">Chat ao vivo</p>
-              <p className="text-sm text-white/50">Reaja enquanto assiste</p>
-            </div>
-          </div>
-          <div className="glass-card flex items-center gap-4 p-5 text-left">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-500/20 text-blue-300">
-              <Users className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="font-semibold">Só para amigos</p>
-              <p className="text-sm text-white/50">Salas privadas com código</p>
-            </div>
-          </div>
+      <div className="landing-hero-copy">
+        <span className="landing-hero-eyebrow"><Sparkles size={13} aria-hidden="true" />Filmes, séries e festas em sincronia</span>
+        <h1 id="landing-hero-title" className="landing-hero-title">Assista junto. <span>Sinta junto.</span></h1>
+        <p className="landing-hero-description">Crie uma sala, convide seus amigos e aperte o play. Todo mundo assiste o mesmo momento — com chat em tempo real, sem perder nenhuma reação.</p>
+        <div className="landing-hero-actions">
+          <Link to="/create" className="landing-hero-create"><Play size={16} fill="currentColor" aria-hidden="true" />Criar uma sala</Link>
+          <Link to="/join" className="landing-hero-join"><UsersRound size={17} aria-hidden="true" />Entrar em uma sala</Link>
         </div>
       </div>
+
+      <div className="landing-hero-chat" aria-label="Exemplos fictícios de mensagens no chat">
+        {messages.map(({ name, text, initial, tone }) => (
+          <div className="landing-hero-message" key={name}>
+            <span className={`landing-hero-avatar landing-hero-avatar-${tone}`} aria-hidden="true">{initial}</span>
+            <span className="landing-hero-message-text"><span className="landing-hero-message-name">{name}</span><span>{text}</span></span>
+          </div>
+        ))}
+      </div>
+      <Heart className="landing-hero-heart landing-hero-heart-one" aria-hidden="true" />
+      <Heart className="landing-hero-heart landing-hero-heart-two" aria-hidden="true" />
     </section>
   )
 }
