@@ -1,29 +1,62 @@
-# PartyLove
+<div align="center">
+  <img src="frontend/public/cinema-party-hero-v2.png" alt="Pessoas reunidas para assistir a um filme no LoveParty" width="100%" />
+  <h1>🍿 LoveParty</h1>
+  <p><strong>Assista junto. Sinta junto.</strong></p>
+  <p>Crie uma sala, convide seus amigos e acompanhe vídeos sincronizados com conversa e reações em tempo real.</p>
+  <p>
+    <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white" alt="React 18" />
+    <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5" />
+    <img src="https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+  </p>
+  <p><a href="#o-que-ja-da-para-fazer">Recursos</a> · <a href="#rodar-localmente">Rodar localmente</a> · <a href="PLANO_EVOLUCAO.md">Plano de evolução</a></p>
+</div>
 
-PartyLove é uma aplicação para assistir a vídeos em salas sincronizadas, com chat em tempo real e recursos sociais para anfitriões e convidados.
+---
+
+## O que já dá para fazer
+
+| 🍿 Assistir junto | 💬 Curtir em grupo | 🏠 Encontrar uma sala |
+|:---|:---|:---|
+| Reproduzir YouTube e links diretos de MP4 com controles sincronizados. Ao voltar ou reconectar, o player recupera o estado da sala. | Conversar em tempo real, mencionar participantes, usar emojis e enviar reações flutuantes sobre o vídeo. | Descobrir salas públicas ao vivo na página inicial ou entrar em uma sala privada por convite. |
+
+### Recursos do produto
+
+- **Salas e convites:** crie uma sala autenticada, compartilhe o código ou link de convite e receba participantes. Salas públicas aparecem no lobby enquanto estão ao vivo.
+- **Reprodução sincronizada:** controles compartilhados de play, pausa e posição para YouTube e MP4, com recuperação de estado ao reconectar ou atualizar a página.
+- **YouTube dentro do app:** pesquise vídeos na criação da sala e adicione-os sem sair do LoveParty. A reprodução continua no player incorporado do YouTube.
+- **Fila colaborativa:** adicione vídeos compatíveis à sessão, vote no próximo e deixe o anfitrião controlar a ordem e o início.
+- **Chat ao vivo:** histórico da sala, indicador de digitação, menções a participantes e seletor de emojis.
+- **Reações no vídeo:** reações animadas compartilhadas, com opção individual para ocultá-las.
+- **Anfitrião e moderação:** gerenciamento de participantes e ferramentas para cuidar da conversa e da sala.
+- **Conta e perfil:** cadastro, login, recuperação de senha, edição de nome/e-mail/senha e foto de perfil.
+- **Interface responsiva:** páginas de início, criação e entrada em salas, conta, perfil e sala com identidade visual consistente.
+
+> Salas para amigos, sistema de amizades, notificações sociais e integrações diretas com outros streamings ainda são propostas. Veja o [plano de evolução](PLANO_EVOLUCAO.md).
 
 ## Tecnologias
 
-- **Frontend:** React, TypeScript, Vite e Tailwind CSS.
-- **Backend:** FastAPI, SQLAlchemy, Alembic e WebSockets.
-- **Banco de dados:** PostgreSQL no Docker Compose; SQLite também é suportado pela configuração do backend.
+| Camada | Tecnologias |
+|:---|:---|
+| Interface | React 18, TypeScript, Vite, Tailwind CSS e Lucide |
+| API e tempo real | Python, FastAPI e WebSockets |
+| Persistência | SQLAlchemy, PostgreSQL e SQLite para desenvolvimento |
+| Vídeo | Player incorporado do YouTube e vídeo MP4 por URL direta |
 
-## Executar localmente
+## Rodar localmente
 
-### Backend e banco de dados
+### 1. API e banco de dados
 
-Com Docker Desktop em execução:
+Com Docker Desktop instalado e aberto:
 
 ```powershell
 cd backend
 docker compose up --build
 ```
 
-A API ficará disponível em `http://localhost:8000`, com a documentação interativa em `http://localhost:8000/docs`.
+A API ficará em `http://localhost:8000` e a documentação em `http://localhost:8000/docs`.
 
-Para executar o backend fora do Docker, crie um ambiente virtual, instale `backend/requirements.txt` e configure `backend/.env` com base em `backend/.env.example`. Não envie o arquivo `.env` ao GitHub.
-
-### Frontend
+### 2. Interface
 
 Em outro terminal:
 
@@ -33,15 +66,13 @@ npm ci
 npm run dev
 ```
 
-Abra `http://localhost:5173`. O Vite encaminha as chamadas `/api` e `/ws` para o backend local na porta 8000.
+Abra `http://localhost:5173`. Durante o desenvolvimento, o Vite encaminha `/api` e `/ws` para a API local na porta 8000.
 
-### Busca de vídeos do YouTube na criação da sala
+### Configuração
 
-Em **Criar sala → YouTube**, busque pelo nome do vídeo e selecione um resultado sem sair do LoveParty. O backend usa `yt-dlp` somente para ler resultados de busca públicos, sem baixar o vídeo e sem chave de API. A reprodução continua no player incorporado do YouTube. A opção **Já tenho o link de um vídeo** permanece como alternativa caso a busca esteja temporariamente indisponível.
+Para executar a API fora do Docker, instale as dependências de `backend/requirements.txt` e crie `backend/.env` com base em `backend/.env.example`. Configure uma chave secreta própria e nunca envie `.env` ou credenciais ao GitHub. Os valores do Compose são apenas para desenvolvimento local.
 
-Após atualizar as dependências, na pasta `backend`, rode `docker compose up -d --build backend` para instalar `yt-dlp` no container.
-
-## Testes e build
+## Testes
 
 ```powershell
 cd frontend
@@ -49,17 +80,19 @@ npm test
 npm run build
 ```
 
-Os testes do backend ficam em `backend/tests`. Com o Docker em execução, rode `docker compose exec backend python -m unittest discover -s tests` a partir da pasta `backend`.
+Os testes do backend ficam em `backend/tests`. Com os serviços do Compose iniciados, execute:
 
-## Recursos
+```powershell
+cd backend
+docker compose exec backend python -m unittest discover -s tests
+```
 
-- Salas públicas e privadas com código de convite.
-- Reprodução sincronizada de vídeos MP4 e do YouTube.
-- Busca e seleção de vídeos do YouTube dentro da criação da sala.
-- Presença, chat em tempo real, menções e reações.
-- Fila de vídeos com votação para o próximo item.
-- Controles de anfitrião, moderação e retomada de sessão.
+## Documentação
 
-## Configuração e segurança
+- [Plano de evolução](PLANO_EVOLUCAO.md) — entregas existentes, prioridades e ideias futuras.
+- [Histórico de alterações](CHANGELOG.md).
+- [API local](http://localhost:8000/docs) — disponível depois de iniciar o backend.
 
-Use arquivos `.env` locais para credenciais e segredos. Os arquivos de exemplo contêm valores de desenvolvimento; substitua-os por valores próprios antes de qualquer implantação. Nunca publique tokens, senhas ou chaves reais.
+<div align="center">
+  <sub>Feito para transformar o “vamos assistir?” em uma sessão compartilhada. 💜</sub>
+</div>

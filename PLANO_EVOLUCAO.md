@@ -1,121 +1,126 @@
 # Plano de evolução do LoveParty
 
-Proposta baseada no código atual. As regras de produto abaixo são recomendações para a implementação e podem ser ajustadas antes de cada etapa. Este documento não implementa as funcionalidades.
+Este documento separa o que já está no produto das propostas para as próximas versões. A ordem é uma recomendação de produto, não um compromisso de prazo. O escopo de cada etapa deve ser confirmado antes da implementação.
 
-**Ponto de partida**
+## O que já foi implementado
 
-- A barra de progresso já existe em `RoomScreen`, abaixo do vídeo. Mostra tempo local, total e um marcador remoto. O marcador remoto ainda pode representar qualquer participante que enviou um evento, e não necessariamente o anfitrião.
-- `ChatPanel` possui mensagens, horário absoluto e envio de texto. Há serviços de persistência e consulta de histórico no backend, mas o WebSocket atual não os integra ao envio/restauração do chat.
-- O frontend trata `admin_updated` e exibe a coroa. O backend atual não emite esse evento nem implementa transferência de anfitrião.
-- O cliente envia token no WebSocket, mas o endpoint atual classifica o participante pelo nome consultado no banco. A identidade precisa ser validada antes de atribuir votos e poderes administrativos.
-- `Media` e `PlaybackState` já existem no banco. O player ainda usa vídeos de exemplo fixos e o WebSocket mantém reprodução em memória.
-- O perfil atual edita dados da conta; ainda não consulta salas recentes.
+### Produto e experiência
 
-**Ordem proposta:** base da sala → progresso → reações → chat → moderação → fila → salas recentes.
+- Página inicial com apresentação do LoveParty, acesso às principais ações e lobby de salas públicas ao vivo.
+- Páginas de criação e entrada em salas, login, cadastro, recuperação de senha e edição de perfil.
+- Interface responsiva com identidade visual compartilhada, fundos animados leves e respeito à preferência do navegador por movimento reduzido.
+- Edição de perfil com nome, e-mail, senha e foto de perfil; a foto é persistida na conta e refletida no avatar da navegação.
 
-**Ordem ajustada durante a implementação:** após a barra de progresso, o chat (etapa 4) foi antecipado conforme combinado; em seguida, as reações (etapa 3).
+### Salas e reprodução
 
-1. **Base da sala e contrato de eventos**
+- Criação de sala por conta, entrada por código ou convite e participação com conta ou como convidado, conforme as regras de acesso.
+- Salas públicas e privadas; o lobby mostra sessões públicas com participantes conectados. A visibilidade exclusiva para amigos ainda não está disponível.
+- Reprodução sincronizada de YouTube e links diretos de MP4, com comandos de reprodução/pausa/posição e referência de tempo compartilhada.
+- Recuperação do estado de reprodução ao entrar numa sessão em andamento, reconectar ou atualizar a página, inclusive quando a sala está pausada.
+- Busca de vídeos do YouTube dentro da criação da sala; o vídeo segue sendo reproduzido pelo player incorporado do YouTube, sem baixar a mídia.
+- Fila compartilhada com inclusão de itens compatíveis, votos e controles de anfitrião para remover ou iniciar o próximo vídeo.
 
-   Objetivo: estabelecer identidade, permissões e estado confiáveis para todas as próximas entregas.
+### Interação e administração
 
-   - Validar o JWT da conta no WebSocket, verificar sala e acesso, e identificar convidados por uma sessão emitida pelo servidor. Usar IDs para as regras e nomes apenas para apresentação.
-   - Separar criador da sala, anfitrião atual, participante com conta e visitante sem conta. O papel `guest` atual no banco não basta para distinguir todas essas situações.
-   - Recomenda-se preservar o comportamento atual: participantes com conta podem controlar reprodução; visitantes sem conta podem assistir, reagir e votar. Apenas o anfitrião administra participantes e a fila. Um modo “somente anfitrião controla” pode ser adicionado depois.
-   - Validar tipos e conteúdo dos eventos e rejeitar eventos desconhecidos. O servidor atribui remetente, ID e horário; comandos recebem confirmação ou erro.
-   - Consolidar o gerenciador de conexões usado pela aplicação e definir o comportamento de múltiplas abas da mesma conta.
-   - Separar comandos de reprodução de relatórios de posição. O relatório de um convidado não deve alterar o estado oficial de play/pause da sala.
-   - Enviar, ao entrar/reconectar, um estado completo da sala: identidade do participante, permissões, anfitrião, participantes, reprodução e mídia atual. Acrescentar fila e moderação conforme forem entregues.
-   - Persistir reprodução e mídia atual, com atualização periódica e em comandos importantes. Reservar eventos temporários em memória para digitação e reações.
-   - Criar uma migração inicial compatível com o banco existente antes das novas colunas; validar atualização em uma cópia do banco.
+- Presença de participantes, chat em tempo real com histórico, indicador de digitação, menções e seletor de emojis.
+- Reações animadas sobre o vídeo, com preferência individual para ocultá-las.
+- Papéis de anfitrião, conta participante e convidado, com permissões e recursos de moderação no contexto da sala.
+- Testes de regressão para sincronização, reconexão, recuperação de estado pausado, autoplay do YouTube e autenticação de participantes.
 
-   Conclusão: conta não ganha poderes por trocar o nome; convidado não controla reprodução; F5 recupera o estado correto; mensagens inválidas não são retransmitidas.
+### Limites atuais que devem orientar o roadmap
 
-2. **Barra de progresso e tempo da sala**
+- Recuperação de senha tem interface e fluxo de código para desenvolvimento, mas o código fica em memória e ainda não é enviado por e-mail. Para produção, falta configurar envio transacional e armazenamento seguro dos códigos.
+- Convites atuais são compartilhados por link/código. Ainda não existe lista de amigos nem envio de convite para uma pessoa dentro do site.
+- A visibilidade `friends` está prevista no modelo, mas a API ainda recusa salas exclusivas para amigos até existir um sistema de amizades.
+- O player suporta YouTube incorporado e URL direta de MP4. Outros serviços de streaming não estão integrados.
+- O histórico de salas recentes no perfil ainda não foi implementado.
 
-   Objetivo: melhorar a barra existente e colocá-la no topo do player, sem duplicar informações.
+## Próximas implementações sugeridas
 
-   - Exibir tempo decorrido/total, referência do anfitrião e estado “sincronizado”, “carregando” ou “reconectando”.
-   - Calcular a referência com posição e instante de atualização, avançando-a enquanto o vídeo toca. Identificar explicitamente o anfitrião para não tratar qualquer posição remota como posição dele.
-   - Diferenciar posição oficial da sala e posição local do espectador quando houver atraso. Durante ausência do anfitrião, apresentar “tempo da sala”.
-   - Evitar indicar dessincronização enquanto o player ainda carrega; usar uma tolerância e um pequeno intervalo de confirmação.
-   - Permitir busca pela barra apenas a quem tem permissão de controle; disponibilizar teclado e leitura acessível dos tempos.
-   - Ajustar layout para celular e modo cinema. Quando a duração for desconhecida, mostrar estado de carregamento em vez de um total inventado.
+### 1. Preparação para produção e confiabilidade
 
-   Conclusão: referência identificada corretamente, tempos coerentes durante play/pause/seek e convidados sem acesso a comandos pela barra.
+**Prioridade recomendada: alta · esforço: médio**
 
-3. **Reações sobre o vídeo**
+- Enviar recuperação de senha por e-mail, com códigos de uso único, expiração e limites contra abuso.
+- Substituir ajustes de esquema feitos na inicialização por migrações versionadas e documentar backup/recuperação do banco.
+- Revisar configuração de produção, segredos, CORS, limites de requisição e logs sem dados sensíveis.
+- Validar a recuperação de reprodução em testes de ponta a ponta: anfitrião e convidado, play/pausa, F5, nova aba, entrada tardia, reconexão e troca de vídeo.
+- Preparar o WebSocket e o estado transitório para mais de uma instância de backend com um mecanismo compartilhado de presença e publicação de eventos.
 
-   Objetivo: permitir participação imediata, inclusive de quem está como convidado.
+**Pronto quando:** recuperação de senha chega ao endereço cadastrado; sessões e permissões passam pelos testes automatizados e manuais; reinícios e múltiplas instâncias não deixam a sala em estados divergentes.
 
-   - Começar com seis reações rápidas: 😂 ❤️ 🔥 👏 😮 😢.
-   - Mostrar uma pequena explosão seguida da subida dos emojis. A camada não intercepta cliques nos controles do vídeo.
-   - Identificar cada reação para exibi-la uma única vez ao remetente e aos demais. Reações são temporárias e não reaparecem após F5.
-   - Aplicar limite por participante e teto de animações simultâneas para manter o vídeo visível e a interface fluida.
-   - Oferecer “ocultar reações” por usuário e respeitar preferência por movimento reduzido.
-   - Colocar a camada dentro do elemento que entra em tela cheia, para continuar funcionando no modo cinema/fullscreen.
+### 2. Sistema de amigos
 
-   Conclusão: três participantes veem a mesma reação uma vez; convidado reage sem emitir controle de reprodução; muitas reações não travam o player.
+**Prioridade recomendada: alta · esforço: médio/alto**
 
-4. **Chat com mais interação**
+- Pesquisar pessoas por nome de usuário e enviar solicitações de amizade.
+- Aceitar, recusar, cancelar e remover amizades, com estados claros e proteção contra solicitações duplicadas.
+- Adicionar bloqueio e controles de privacidade para limitar busca, presença e convites.
+- Exibir lista de amigos, presença e salas públicas em que estão, respeitando as configurações escolhidas por cada pessoa.
+- Implementar notificações dentro do site para solicitações e respostas.
 
-   Objetivo: manter a experiência em `ChatPanel`, com estado e eventos compartilhados pela sala.
+**Pronto quando:** relações são persistidas por IDs de conta; ações só podem ser executadas por quem participa da relação; privacidade e bloqueios são aplicados também na API e no WebSocket.
 
-   - Adicionar seletor compacto de emojis, com categorias, recentes e inserção na posição do cursor.
-   - Mostrar “fulano está digitando…” e agrupar vários nomes. Enviar sinal com intervalo mínimo e expiração, removendo-o ao enviar, sair ou parar de digitar.
-   - Exibir “agora”, “há 2 min” e atualizar esses rótulos; mostrar data e hora exatas ao passar o mouse ou focar.
-   - Oferecer sugestões ao digitar `@`; vincular a menção ao ID do participante para nomes alterados não confundirem a referência. Destacar a mensagem para o mencionado e atualizar seu indicador de mensagens não lidas.
-   - Preservar texto como texto ao renderizar emojis e menções.
-   - Integrar os serviços existentes de histórico: mensagens confirmadas pelo servidor têm ID e horário estáveis; restaurar o histórico sem duplicar o envio otimista.
-   - Manter a regra atual de visibilidade do histórico a partir da primeira entrada, até que seja decidida uma mudança de produto.
-   - Rolar automaticamente quando a pessoa estiver no final. Se estiver lendo mensagens antigas, mostrar “novas mensagens” sem mudar a posição de leitura.
+### 3. Convite direto para amigos
 
-   Conclusão: digitação expira, menções chegam ao participante correto, histórico sobrevive ao F5 e convidados continuam sem poder enviar texto.
+**Dependência:** sistema de amigos · **esforço: médio**
 
-5. **Anfitrião e moderação**
+- Convidar amigos a partir da sala, selecionando destinatários sem copiar o link manualmente.
+- Mostrar convites recebidos em um centro de notificações e permitir aceitar ou dispensar.
+- Ao aceitar, abrir a sala correta mantendo a identidade autenticada e validando novamente as permissões.
+- Permitir ao anfitrião revogar um convite e mostrar estados como enviado, aceito, expirado ou revogado.
+- Manter link/código como forma alternativa de convite.
 
-   Objetivo: implementar os poderes administrativos no servidor e expô-los no menu dos participantes.
+**Pronto quando:** convites não dão acesso acima das permissões da sala, não podem ser reutilizados após revogação/expiração e funcionam em outra aba e após login.
 
-   - Transferir a coroa para uma conta presente na sala, mantendo separado quem criou a sala. Garantir um único anfitrião atual, persistir a transferência e atualizar todos os clientes.
-   - Manter a coroa durante uma breve desconexão para F5 não causar transferência involuntária. Na primeira versão, sem sucessão automática: após ausência prolongada, mostrar “anfitrião ausente”.
-   - Remover participante, encerrar todas as suas conexões na sala e impedir reconexão automática. Para contas, o bloqueio de reentrada usa o ID; para convidados, vale para a sessão identificada e não garante bloquear uma nova identidade anônima.
-   - Silenciar e dessilenciar texto no chat sem interromper o vídeo. Recomenda-se manter reações e votação disponíveis, pois são permissões distintas.
-   - Permitir ao anfitrião reverter bloqueios da sala. Usar confirmação na interface para remoção e transferência de coroa.
-   - Registrar ações administrativas com autor, alvo e horário; enviar mensagens de sistema e erros claros ao participante afetado.
+### 4. Streaming e novos provedores
 
-   Conclusão: comandos administrativos são recusados para os demais; transferência persiste após F5; remoção vale para todas as abas; silenciamento é reversível.
+**Prioridade recomendada: explorar após estabilizar os fluxos atuais · esforço: alto e variável por plataforma**
 
-6. **Fila e votação do próximo vídeo**
+- Criar uma camada de provedores para separar os comandos comuns da sala das particularidades de cada player.
+- Avaliar uma integração por vez, começando por plataformas com player incorporável e controles de reprodução documentados. O YouTube já funciona no app; links MP4 diretos também são suportados.
+- Para transmissões ao vivo, avaliar provedores como Twitch, começando por compatibilidade de player, estado de live, atraso e limites de sincronização antes de anunciar suporte.
+- Preservar uma experiência clara quando o player do provedor bloqueia incorporação, autoplay ou reprodução na região do participante.
+- Não prometer que um serviço pode ser reproduzido dentro do LoveParty antes de validar a integração oficial, os requisitos de conta e os termos aplicáveis.
 
-   Objetivo: transformar a sala em uma sessão com vários vídeos, começando pelas mídias que o player suporta.
+#### Netflix: etapa de viabilidade antes de desenvolver
 
-   - Primeiro substituir os vídeos fixos por uma mídia oficial da sala. Começar com URLs MP4 diretas compatíveis; integrações com outras plataformas ficam em entregas próprias.
-   - Todos recebem o mesmo identificador e URL da mídia. Uma falha local não deve trocar o filme por outro vídeo de exemplo.
-   - Persistir itens da fila, autor da sugestão, ordem e votos. Exibir “A seguir” no rodapé do player e uma lista expansível.
-   - Recomenda-se permitir sugestões por contas, votos por contas e convidados, e gestão da fila pelo anfitrião.
-   - Cada participante tem um voto ativo para o próximo vídeo e pode alterá-lo. Ordenar por votos; desempatar pela ordem de inclusão. Reconexões não duplicam votos.
-   - Na primeira entrega, o anfitrião inicia o próximo item manualmente. Depois, oferecer avanço automático opcional com contagem regressiva e cancelamento pelo anfitrião.
-   - Fazer a transição no servidor, uma única vez: atualizar mídia, fila e posição inicial e transmitir o novo estado. Versionar a reprodução para rejeitar eventos atrasados do vídeo anterior.
-   - Tratar fila vazia, remoção do item votado, URL inválida, fim do vídeo e autoplay bloqueado.
+A Netflix deve ser tratada como uma investigação separada, não como um simples tipo novo de URL. O primeiro passo é validar o que é permitido e tecnicamente compatível. Uma alternativa a estudar seria uma extensão complementar que sincronize comandos/tempo enquanto cada participante assiste pela própria sessão da Netflix; isso não significa incorporar ou retransmitir o catálogo dentro do LoveParty. A experiência deve ser anunciada somente depois de um protótipo e de uma análise dos requisitos da plataforma e do navegador. Consulte os [navegadores e requisitos oficiais da Netflix](https://help.netflix.com/en/node/30081) como ponto de partida para a investigação.
 
-   Conclusão: fila e votos coincidem em três abas; trocar vídeo mantém todos na mesma mídia; eventos atrasados não alteram o novo vídeo; recarregar recupera a sessão.
+**Pronto quando:** cada integração tem escopo e limitações documentados, falhas são recuperáveis e o aplicativo nunca tenta baixar ou retransmitir conteúdo protegido.
 
-7. **Salas recentes no perfil**
+### 5. Descoberta e vida social
 
-   Objetivo: permitir retornar à sessão com contexto suficiente para reconhecer a sala.
+**Esforço: médio**
 
-   - Registrar última visita por conta e sala e consultar as dez mais recentes, ordenadas por último acesso.
-   - Exibir nome, anfitrião atual, código, última visita e mídia em reprodução, com miniatura quando disponível.
-   - Usar “Continuar assistindo” para salas ainda acessíveis e “Salas recentes” para o histórico geral.
-   - Revalidar acesso ao reentrar; sinalizar sala indisponível, expirada ou com acesso revogado. Permitir remover uma sala do histórico pessoal.
-   - Ao reentrar em uma sala ativa, seguir a posição atual da sala. Retomada individual de um filme fora da sessão é uma funcionalidade separada.
+- Adicionar filtros úteis ao lobby, como tipo de conteúdo, título, atividade e quantidade de pessoas, mantendo os dados de presença atualizados.
+- Dar contexto melhor aos cartões de sala: mídia atual, estado reproduzindo/pausado, anfitrião e política de acesso.
+- Criar salas recentes no perfil, com última visita e ação para continuar uma sessão ainda acessível.
+- Permitir denunciar sala/participante e aprimorar ferramentas de moderação, com motivo, confirmação e trilha de auditoria.
+- Considerar notificações de amigos online e de início de uma sala somente após controles de privacidade e preferências de notificação.
 
-   Conclusão: o histórico persiste entre dispositivos da conta, não duplica visitas e não permite contornar regras de acesso.
+### 6. Evolução da fila e da sessão
 
-**Validação e organização das entregas**
+**Esforço: médio**
 
-Implementar cada etapa em uma entrega pequena, preservando os testes de reprodução existentes. Verificar anfitrião, conta participante e convidado; entrada tardia, F5, reconexão, carregamento lento, múltiplas abas e autoplay bloqueado quando aplicável. Testar em celular e modo cinema as mudanças de interface. Para a fila, incluir concorrência de votos e transição de mídia; para moderação, incluir tentativa de comando sem permissão.
+- Oferecer avanço automático opcional ao fim do vídeo, com contagem regressiva e cancelamento pelo anfitrião.
+- Melhorar detalhes de itens da fila: miniatura, duração, pessoa que sugeriu e motivo de falha de reprodução.
+- Definir limites e regras de votação para salas grandes, sem permitir votos duplicados por participante.
+- Adicionar controles de qualidade de vida à sala, como preferências de notificações, legenda de estado de sincronização e acessibilidade por teclado.
 
-Usar o servidor como autoridade para identidade, permissões, votos e mudanças da sala. Manter apresentação, animações e preferências individuais no frontend. Evitar concentrar as novas funcionalidades em `RoomScreen` e `rooms.py`: extrair componentes, contratos de eventos e serviços conforme cada etapa for entregue.
+## Sequência proposta
 
-Não há prazo fechado neste plano. O esforço relativo é baixo a médio para progresso e reações, médio para chat e salas recentes, e alto para a base, moderação e fila. Cada etapa deve terminar com critérios de conclusão verificados antes da seguinte.
+1. Finalizar a base operacional: e-mail de recuperação, migrações, configuração segura e matriz de testes de sala.
+2. Implementar amizades com privacidade e bloqueios.
+3. Adicionar convites diretos e notificações dentro do site.
+4. Entregar salas recentes e melhorar a descoberta pública.
+5. Criar a arquitetura de provedores e prototipar integrações de streaming uma a uma.
+6. Fazer a investigação técnica e de compatibilidade da Netflix antes de decidir se haverá extensão complementar.
+
+## Princípios para cada entrega
+
+- Permissões são verificadas no servidor; esconder um botão não substitui autorização na API ou no WebSocket.
+- A reprodução oficial da sala continua sendo a referência para quem entra ou reconecta.
+- Novas integrações preservam a experiência atual de YouTube e MP4 e explicam claramente quando o provedor não permite tocar.
+- Cada entrega inclui testes dos papéis de anfitrião, conta participante e convidado, além de atualização/reconexão quando pertinente.
+- Funcionalidades sociais têm controles de privacidade, bloqueio e denúncia desde o desenho inicial.
