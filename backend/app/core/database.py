@@ -39,6 +39,10 @@ def init_db() -> None:
     # locais já existentes e é consultada durante todo handshake WebSocket.
     with engine.begin() as connection:
         inspector = inspect(connection)
+        if inspector.has_table("users"):
+            columns = {column["name"] for column in inspector.get_columns("users")}
+            if "avatar_data" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN avatar_data TEXT"))
         if inspector.has_table("room_moderation"):
             columns = {column["name"] for column in inspector.get_columns("room_moderation")}
             if "target_username" not in columns:

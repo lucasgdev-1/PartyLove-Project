@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy import Column, Integer, String, Text, DateTime
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -19,6 +19,7 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=True, index=True)
     password_hash = Column(String(255), nullable=True)
     avatar_url = Column(String(255), nullable=True)
+    avatar_data = Column(Text, nullable=True)
     created_at = Column(
         DateTime,
         nullable=False,

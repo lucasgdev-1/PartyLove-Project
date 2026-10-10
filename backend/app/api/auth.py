@@ -208,6 +208,9 @@ def update_profile(
             )
         user.password_hash = hash_password(payload.new_password)
 
+    if payload.avatar_data is not None:
+        user.avatar_data = payload.avatar_data or None
+
     db.commit()
     db.refresh(user)
 

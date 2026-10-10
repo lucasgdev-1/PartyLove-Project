@@ -3,6 +3,29 @@ import { resolveRoomSocketToken } from './roomSocketAuth'
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, '') || '/api'
 const TOKEN_KEY = 'loveparty_token'
 const USERNAME_KEY = 'loveparty_username'
+const AVATAR_CACHE_PREFIX = 'loveparty_avatar_cache:'
+const AVATAR_CHANGE_EVENT = 'loveparty:avatar-change'
+
+export function getAvatarData(username: string): string {
+  try {
+    return localStorage.getItem(`${AVATAR_CACHE_PREFIX}${username.trim().toLowerCase()}`) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function cacheAvatarData(username: string, avatarData: string): void {
+  try {
+    const key = `${AVATAR_CACHE_PREFIX}${username.trim().toLowerCase()}`
+    if (avatarData) localStorage.setItem(key, avatarData)
+    else localStorage.removeItem(key)
+  } catch {
+    // A API continua sendo a fonte persistente; este cache só atualiza o avatar da navegação.
+  }
+  window.dispatchEvent(new CustomEvent(AVATAR_CHANGE_EVENT, { detail: { username, avatarData } }))
+}
+
+export const avatarChangeEventName = AVATAR_CHANGE_EVENT
 
 export function guestRoomTokenKey(code: string): string {
   return `loveparty_guest_token:${code.trim().toUpperCase()}`
@@ -51,6 +74,7 @@ export interface UserInfo {
   id: number
   username: string
   email: string | null
+  avatar_data: string | null
 }
 
 export interface RoomParticipant {
@@ -104,6 +128,7 @@ export interface UpdateProfilePayload {
   email?: string
   current_password?: string
   new_password?: string
+  avatar_data?: string
 }
 
 async function authHeaders(): Promise<Record<string, string>> {

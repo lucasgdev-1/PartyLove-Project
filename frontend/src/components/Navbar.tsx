@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useEffect, useState } from 'react'
 import { Play, LogIn, UserPlus, LogOut, Sparkles, CircleHelp, X, UsersRound, Clapperboard, MessageCircle, ListVideo, ShieldCheck } from 'lucide-react'
-import { isAuthenticated, getUsername, logout } from '../services/api'
+import { avatarChangeEventName, getAvatarData, isAuthenticated, getUsername, logout } from '../services/api'
 
 export default function Navbar() {
   const navigate = useNavigate()
@@ -11,6 +11,17 @@ export default function Navbar() {
   const [guide, setGuide] = useState<'how' | 'features' | null>(null)
   const authed = isAuthenticated()
   const username = getUsername()
+  const [avatarData, setAvatarData] = useState(() => getAvatarData(username))
+
+  useEffect(() => {
+    setAvatarData(getAvatarData(username))
+    function onAvatarChange(event: Event) {
+      const detail = (event as CustomEvent<{ username: string; avatarData: string }>).detail
+      if (detail) setAvatarData(detail.avatarData)
+    }
+    window.addEventListener(avatarChangeEventName, onAvatarChange)
+    return () => window.removeEventListener(avatarChangeEventName, onAvatarChange)
+  }, [username])
 
   function handleLogout() {
     logout()
@@ -66,7 +77,7 @@ export default function Navbar() {
             <>
               <Link to="/profile" className="hidden items-center gap-2 rounded-full px-2 py-1 transition hover:bg-white/[0.06] sm:flex" title="Editar perfil">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-party-gradient text-sm font-bold text-white shadow-[0_0_14px_rgba(217,70,239,0.2)]">
-                  {username.charAt(0).toUpperCase()}
+                  {avatarData ? <img src={avatarData} alt="" className="h-full w-full rounded-full object-cover" /> : username.charAt(0).toUpperCase()}
                 </span>
                 <span className="max-w-[120px] truncate text-sm text-white/70">{username}</span>
               </Link>

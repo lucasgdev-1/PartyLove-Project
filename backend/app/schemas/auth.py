@@ -1,3 +1,5 @@
+import base64
+import binascii
 import re
 from typing import Optional
 from pydantic import BaseModel, Field, ConfigDict, field_validator
@@ -95,6 +97,21 @@ class UpdateProfileRequest(BaseModel):
     email: Optional[str] = None
     current_password: Optional[str] = None
     new_password: Optional[str] = Field(default=None, max_length=128)
+    avatar_data: Optional[str] = Field(default=None, max_length=500_000)
+
+    @field_validator("avatar_data")
+    @classmethod
+    def _validate_avatar_data(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return v
+        prefix = "data:image/jpeg;base64,"
+        if not v.startswith(prefix):
+            raise ValueError("A foto de perfil deve estar no formato JPEG")
+        try:
+            base64.b64decode(v[len(prefix):], validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("A foto de perfil está inválida")
+        return v
 
     @field_validator("username")
     @classmethod
@@ -184,3 +201,4 @@ class UserOut(BaseModel):
     id: int
     username: str
     email: Optional[str] = None
+    avatar_data: Optional[str] = None
