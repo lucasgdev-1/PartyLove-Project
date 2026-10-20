@@ -13,6 +13,7 @@ class Media(Base):
     type = Column(String(20), nullable=False)  # mp4, hls, dash, embed
     url = Column(String(500), nullable=False)
     title = Column(String(200), nullable=True)
+    added_by = Column(String(50), nullable=True)
     added_at = Column(
         DateTime,
         nullable=False,

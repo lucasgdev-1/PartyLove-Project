@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.security import create_guest_room_token, decode_access_token
+from app.core.security import create_guest_room_token, create_room_invite_token, decode_access_token, verify_room_invite_token
 from app.api.deps import bearer_scheme, get_current_user
 from app.schemas.room import PublicRoomOut, RoomCreate, RoomJoin, RoomJoinOut, RoomOut, RoomVisibilityUpdate
 from app.services import room_service
@@ -11,10 +11,12 @@ from app.services.room_service import (
     GuestNotAllowedError,
     GuestNameUnavailableError,
     ParticipantBlockedError,
+    RoomInviteRequiredError,
 )
 from app.models import GoogleDriveConnection, Room, RoomParticipant, User
 from app.ws.rooms import manager
 from app.services import google_drive_service
+from app.services.social_service import can_access_friends_room
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -58,8 +60,9 @@ def list_public_rooms(db: Session = Depends(get_db)) -> list[dict]:
             "name": room.name,
             "host_name": room.host.username,
             "online_count": online_count,
+            "is_playing": bool(playback and playback.playing),
             "media_title": media.title if media else None,
-            "media_provider": media.type if media and media.type in ("youtube", "mp4", "google_drive") else None,
+            "media_provider": media.type if media and media.type in ("youtube", "mp4", "google_drive", "vimeo") else None,
             "thumbnail_url": thumbnail_url,
             "created_at": room.created_at,
         })
@@ -125,7 +128,18 @@ def get_room(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Sala não encontrada",
         )
-    if room.visibility != "public":
+    if room.visibility == "friends":
+        payload = decode_access_token(credentials.credentials) if credentials else None
+        try:
+            user_id = int(payload["sub"]) if payload and payload.get("actor") != "guest" else None
+        except (KeyError, TypeError, ValueError):
+            user_id = None
+        user = db.query(User).filter(User.id == user_id).first() if user_id is not None else None
+        if not user or not user.password_hash:
+            raise HTTPException(status_code=403, detail="Esta sala é exclusiva para amigos. Entre com sua conta e peça ao anfitrião para adicionar você.")
+        if not can_access_friends_room(db, user.id, room.host_id):
+            raise HTTPException(status_code=403, detail="Você ainda não faz parte da lista de amigos do anfitrião. Envie uma solicitação de amizade para entrar nesta sala.")
+    elif room.visibility != "public":
         payload = decode_access_token(credentials.credentials) if credentials else None
         if not payload or payload.get("actor") == "guest":
             raise HTTPException(status_code=403, detail="Acesso restrito aos participantes da sala")
@@ -169,10 +183,8 @@ async def update_room_visibility(
     ).first()
     if room.host_id != user.id or participant is None or participant.role != "host":
         raise HTTPException(status_code=403, detail="Somente o anfitrião pode alterar a privacidade")
-    if payload.visibility == "friends":
-        raise HTTPException(status_code=409, detail="Salas somente para amigos ainda não estão disponíveis")
     room.visibility = payload.visibility
-    room.is_private = payload.visibility == "private"
+    room.is_private = payload.visibility != "public"
     db.commit()
     db.refresh(room)
     await manager.broadcast_to_room(code.upper(), {
@@ -181,6 +193,29 @@ async def update_room_visibility(
         "is_private": room.is_private,
     })
     return room
+
+
+@router.post(
+    "/{code}/invite",
+    summary="Criar convite para uma sala privada",
+)
+def create_room_invite(
+    code: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    room = room_service.get_room_by_code(db, code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Sala não encontrada")
+    participant = db.query(RoomParticipant).filter(
+        RoomParticipant.room_id == room.id,
+        RoomParticipant.user_id == user.id,
+    ).first()
+    if room.host_id != user.id or participant is None or participant.role != "host":
+        raise HTTPException(status_code=403, detail="Somente o anfitrião pode criar convites")
+    if room.visibility != "private":
+        raise HTTPException(status_code=409, detail="Convites restritos estão disponíveis apenas para salas privadas")
+    return {"invite_token": create_room_invite_token(room.code)}
 
 
 @router.post(
@@ -197,7 +232,8 @@ def join_room(
 ) -> RoomJoinOut:
     """Entra na sala.
 
-    - Com token (autenticado): entra em QUALQUER sala (pública ou privada).
+    - Com token (autenticado): entra em salas públicas, ou privadas com
+      participação prévia/convite válido.
     - Sem token (convidado): usa guest_name e SÓ entra em salas públicas —
       mesmo tendo o código, sala privada é bloqueada (403).
     """
@@ -224,7 +260,11 @@ def join_room(
 
     try:
         if user:
-            room = room_service.join_room(db, code, user=user)
+            if payload.invite_token and not verify_room_invite_token(payload.invite_token, code):
+                raise HTTPException(status_code=403, detail="Convite inválido ou expirado para esta sala")
+            room = room_service.join_room(
+                db, code, user=user, invite_authorized=bool(payload.invite_token),
+            )
         else:
             guest_username = (payload.guest_name or "Anônimo").strip()[:50]
             if not guest_username:
@@ -243,14 +283,16 @@ def join_room(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Sala não encontrada",
         )
-    except GuestNotAllowedError:
+    except GuestNotAllowedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Convidados só podem entrar em salas públicas",
+            detail=str(exc),
         )
     except GuestNameUnavailableError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ParticipantBlockedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except RoomInviteRequiredError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
     guest_token = create_guest_room_token(user.id, room.code) if credentials is None else None

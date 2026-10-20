@@ -29,6 +29,7 @@ class RoomJoin(BaseModel):
     """Payload para entrar numa sala como convidado (sem conta)."""
 
     guest_name: str = Field(..., min_length=1, max_length=50)
+    invite_token: Optional[str] = Field(default=None, max_length=2048)
 
 
 class RoomParticipantOut(BaseModel):
@@ -61,8 +62,9 @@ class PublicRoomOut(BaseModel):
     name: str
     host_name: str
     online_count: int
+    is_playing: bool = False
     media_title: Optional[str] = None
-    media_provider: Optional[Literal["youtube", "mp4", "google_drive"]] = None
+    media_provider: Optional[Literal["youtube", "mp4", "google_drive", "vimeo"]] = None
     thumbnail_url: Optional[str] = None
     created_at: datetime
 

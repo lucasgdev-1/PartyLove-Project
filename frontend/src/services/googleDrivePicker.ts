@@ -31,7 +31,7 @@ async function ensurePickerScripts(): Promise<void> {
   return scriptsReady
 }
 
-export async function openGoogleDrivePicker(): Promise<string | null> {
+export async function openGoogleDrivePicker(options: { multiSelect?: boolean } = {}): Promise<string[]> {
   await ensurePickerScripts()
   const token = await getGoogleDrivePickerToken()
   return new Promise((resolve, reject) => {
@@ -45,13 +45,24 @@ export async function openGoogleDrivePicker(): Promise<string | null> {
         .setDeveloperKey(token.api_key)
         .setAppId(token.project_number)
         .setOrigin(window.location.origin)
+        .setLocale('pt-BR')
+        .setTitle('Escolha um vídeo para a sala')
         .enableFeature(window.google.picker.Feature.SUPPORT_DRIVES)
         .setCallback((data: any) => {
-          if (data.action === window.google.picker.Action.PICKED) resolve(data.docs?.[0]?.id ?? null)
-          if (data.action === window.google.picker.Action.CANCEL) resolve(null)
+          if (data.action === window.google.picker.Action.PICKED) {
+            resolve((data.docs ?? []).map((doc: { id?: string }) => doc.id).filter((id: unknown): id is string => typeof id === 'string'))
+          }
+          if (data.action === window.google.picker.Action.CANCEL) resolve([])
         })
-        .build()
-      picker.setVisible(true)
+      if (options.multiSelect) picker.enableFeature(window.google.picker.Feature.MULTISELECT_ENABLED)
+      if (window.innerWidth >= 720) {
+        picker.setSize(
+          Math.min(1051, window.innerWidth - 32),
+          Math.min(650, Math.max(350, window.innerHeight - 64)),
+        )
+      }
+      const builtPicker = picker.build()
+      builtPicker.setVisible(true)
     } catch {
       reject(new Error('Não foi possível abrir o seletor de vídeos do Google Drive.'))
     }

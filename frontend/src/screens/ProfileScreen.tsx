@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Camera, Check, ImagePlus, Loader2, Save, ShieldCheck, UserRound, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Camera, Check, Clock3, History, ImagePlus, Loader2, Save, ShieldCheck, UserRound, X } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import PasswordInput from '../components/PasswordInput'
 import { cacheAvatarData, getMe, updateProfile, setAuth, isAuthenticated } from '../services/api'
+import { getRecentRooms, renameRecentRoomsAccount, type RecentRoom } from '../services/recentRooms'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const AVATAR_MAX_FILE_SIZE = 6 * 1024 * 1024
@@ -50,6 +51,7 @@ export default function ProfileScreen() {
   const [avatarError, setAvatarError] = useState('')
   const [avatar, setAvatar] = useState('')
   const [originalAvatar, setOriginalAvatar] = useState('')
+  const [recentRooms, setRecentRooms] = useState<RecentRoom[]>([])
 
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -72,6 +74,7 @@ export default function ProfileScreen() {
         setOriginalEmail(data.email ?? '')
         setAvatar(data.avatar_data ?? '')
         setOriginalAvatar(data.avatar_data ?? '')
+        setRecentRooms(getRecentRooms(data.username))
         cacheAvatarData(data.username, data.avatar_data ?? '')
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Erro ao carregar perfil'))
@@ -147,10 +150,12 @@ export default function ProfileScreen() {
     setSaving(true)
     try {
       const data = await updateProfile(payload)
+      renameRecentRoomsAccount(originalUsername, data.username)
       setAuth(data.access_token, data.username)
       setOriginalUsername(data.username)
       setOriginalEmail(email.trim())
       setOriginalAvatar(avatar)
+      setRecentRooms(getRecentRooms(data.username))
       cacheAvatarData(data.username, avatar)
       setSuccess('Perfil atualizado com sucesso!')
       setCurrentPassword('')
@@ -281,10 +286,42 @@ export default function ProfileScreen() {
                 {saving ? 'Salvando...' : 'Salvar alterações'}
               </button>
             </form>
+            <section aria-labelledby="recent-rooms-heading" className="border-t border-white/[.08] px-5 py-5 sm:px-8 sm:py-6">
+              <div className="mb-4 flex items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-fuchsia-300/15 bg-fuchsia-400/[.08] text-fuchsia-200"><History className="h-4 w-4" /></span>
+                <div>
+                  <h2 id="recent-rooms-heading" className="text-sm font-semibold text-white/90">Salas recentes</h2>
+                  <p className="mt-0.5 text-xs text-white/40">Salas que você acessou com esta conta neste dispositivo.</p>
+                </div>
+              </div>
+              {recentRooms.length ? (
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {recentRooms.map((room) => <RecentRoomLink key={room.code} room={room} />)}
+                </ul>
+              ) : (
+                <p className="rounded-xl border border-dashed border-white/[.1] bg-white/[.02] px-4 py-4 text-center text-xs text-white/45">As salas acessadas com sua conta aparecerão aqui.</p>
+              )}
+            </section>
           </section>
         </div>
       </main>
       <Footer />
     </div>
+  )
+}
+
+function RecentRoomLink({ room }: { room: RecentRoom }) {
+  const visitedAt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(room.visitedAt))
+  return (
+    <li>
+      <Link to={`/room/${encodeURIComponent(room.code)}`} aria-label={`Abrir sala ${room.name}`} className="group flex min-w-0 items-center gap-3 rounded-xl border border-white/[.08] bg-white/[.025] px-3.5 py-3 transition hover:border-fuchsia-300/25 hover:bg-fuchsia-300/[.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/70">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fuchsia-300/[.08] text-fuchsia-200"><Clock3 className="h-4 w-4" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-white/85">{room.name}</span>
+          <span className="mt-0.5 block text-[11px] text-white/40">{room.code} · {visitedAt}</span>
+        </span>
+        <ArrowUpRight className="h-4 w-4 shrink-0 text-white/35 transition group-hover:text-fuchsia-200" />
+      </Link>
+    </li>
   )
 }

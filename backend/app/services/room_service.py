@@ -27,6 +27,10 @@ class ParticipantBlockedError(Exception):
     pass
 
 
+class RoomInviteRequiredError(Exception):
+    pass
+
+
 def _generate_room_code(db: Session, length: int = 6) -> str:
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     while True:
@@ -83,6 +87,7 @@ def create_room(db: Session, payload: RoomCreate, host_user: User, drive_file: d
             type="google_drive",
             url="pending",
             title=drive_file["name"][:200],
+            added_by=host_user.username,
         )
         db.add(selected_media)
         db.flush()
@@ -105,6 +110,7 @@ def create_room(db: Session, payload: RoomCreate, host_user: User, drive_file: d
             type=media_type,
             url=media_url,
             title=payload.video_title.strip()[:200] if payload.video_title and payload.video_title.strip() else default_title,
+            added_by=host_user.username,
         )
         db.add(selected_media)
         db.flush()
@@ -137,10 +143,12 @@ def join_room(
     code: str,
     guest_name: str | None = None,
     user: User | None = None,
+    invite_authorized: bool = False,
 ) -> Room:
     """Entra na sala.
 
-    - `user` (autenticado): pode entrar em qualquer sala (pública ou privada).
+    - `user` (autenticado): entra em sala pública; sala privada exige
+      participação prévia ou convite válido.
     - Sem `user`: trata como CONVIDADO usando `guest_name`; SÓ pode entrar
       em salas públicas (mesmo tendo o código, privada é bloqueada).
     """
@@ -148,13 +156,25 @@ def join_room(
     if not room:
         raise RoomNotFoundError(f"Sala com código '{code}' não encontrada")
 
-    if room.visibility == "friends":
-        raise GuestNotAllowedError("Salas somente para amigos ainda não estão disponíveis")
-
     if user is not None:
         restriction = get_restriction(db, room.id, user_id=user.id)
         if restriction and restriction.is_blocked:
             raise ParticipantBlockedError("Você foi removido desta sala pelo anfitrião")
+
+        existing = (
+            db.query(RoomParticipant)
+            .filter(
+                RoomParticipant.room_id == room.id,
+                RoomParticipant.user_id == user.id,
+            )
+            .first()
+        )
+        if room.visibility == "friends":
+            from app.services.social_service import can_access_friends_room
+            if not can_access_friends_room(db, user.id, room.host_id):
+                raise GuestNotAllowedError("Você ainda não faz parte da lista de amigos do anfitrião. Envie uma solicitação de amizade para entrar nesta sala.")
+        if room.visibility == "private" and existing is None and not invite_authorized:
+            raise RoomInviteRequiredError("É necessário um convite válido para entrar nesta sala privada")
 
     if user is None:
         if room.visibility != "public":

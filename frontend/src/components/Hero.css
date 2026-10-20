@@ -100,8 +100,9 @@
 .landing-hero-heart-one { top: 14%; }
 .landing-hero-heart-two { top: 6%; right: 2.5%; width: 11px; height: 11px; }
 @media (max-width: 1199px) {
-  .landing-hero-copy { left: 7%; width: 53%; }
-  .landing-hero-title { font-size: clamp(31px, 3.6vw, 42px); }
+  .landing-hero { height: clamp(340px, 38vw, 430px); }
+  .landing-hero-copy { left: 7%; width: min(60%, 720px); }
+  .landing-hero-title { font-size: clamp(30px, 4.1vw, 46px); white-space: normal; }
   .landing-hero-chat { right: 2.5%; transform: scale(.87); transform-origin: top right; }
 }
 @media (max-width: 767px) {
@@ -116,4 +117,8 @@
   .landing-hero-chat { position: relative; top: auto; right: auto; bottom: auto; display: grid; width: min(100%, 480px); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-left: auto; padding: 0 24px 28px; transform: none; }
   .landing-hero-message:nth-child(n) { width: auto; min-height: 56px; margin-left: 0; }
   .landing-hero-heart { display: none; }
+}
+
+@media (max-width: 1199px) {
+  .landing-hero { min-height: 340px; }
 }

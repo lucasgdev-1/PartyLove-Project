@@ -1,6 +1,6 @@
 from functools import lru_cache
 from typing import List
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -15,10 +15,24 @@ class Settings(BaseSettings):
 
     # Segurança e Sessão
     SECRET_KEY: str = Field(
-        default="watchparty-insecure-development-secret-key-32b-min",
-        description="Chave criptográfica simétrica para assinatura de tokens de acesso",
+        min_length=32,
+        description="Chave criptográfica aleatória para assinatura de tokens de acesso",
     )
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        secret = value.strip()
+        known_unsafe_values = {
+            "watchparty-insecure-development-secret-key-32b-min",
+            "change-me-to-a-very-secure-random-token-secret-key-32b",
+        }
+        if len(secret) < 32 or secret.casefold() in known_unsafe_values or secret.casefold().startswith(
+            ("change-me", "replace-me", "your-secret", "placeholder")
+        ):
+            raise ValueError("SECRET_KEY deve ser uma chave aleatória com pelo menos 32 caracteres")
+        return secret
 
 
     # Cross-Origin Resource Sharing
@@ -26,6 +40,8 @@ class Settings(BaseSettings):
 
     # Taxa de Controle e Resiliência
     RATE_LIMIT_PER_MINUTE: int = 60
+    LOGIN_RATE_LIMIT_ATTEMPTS: int = Field(default=10, ge=1, le=100)
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=900, ge=60, le=86400)
 
     # Mecanismo de Sincronização de Reprodução
     SYNC_TOLERANCE_MS: int = 500

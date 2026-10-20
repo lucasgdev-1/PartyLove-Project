@@ -30,7 +30,6 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql://watchparty:watchparty@db:5432/watchparty
-      - SECRET_KEY=${SECRET_KEY:-change-me-to-a-very-secure-random-token-secret-key-32b}
       - DEBUG=true
       - MEDIA_STORAGE_DRIVER=${MEDIA_STORAGE_DRIVER:-local}
       - MEDIA_STORAGE_LOCAL_PATH=${MEDIA_STORAGE_LOCAL_PATH:-./var/media}
@@ -56,7 +55,6 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://watchparty:watchparty@db:5432/watchparty
-      SECRET_KEY: ${SECRET_KEY:-change-me-to-a-very-secure-random-token-secret-key-32b}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_PICKER_API_KEY: ${GOOGLE_PICKER_API_KEY:-}

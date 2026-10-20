@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Clapperboard, Film, Globe2, Loader2, LockKeyhole, Search, Tv, UsersRound, Video, X } from 'lucide-react'
+import { Clapperboard, Cloud, Film, Globe2, Loader2, LockKeyhole, Search, Tv, UsersRound, Video, X, Radio, ArrowDownWideNarrow } from 'lucide-react'
 import { getPublicRooms, type PublicRoom } from '../services/api'
+import { filterAndSortPublicRooms, type MediaFilter } from './publicRoomsFilter'
+import StyledSelect from './StyledSelect'
 
 type RoomTab = 'public' | 'private'
-type MediaFilter = 'all' | 'youtube' | 'mp4'
 
 const mediaFilters: { id: MediaFilter; label: string; icon: typeof Film }[] = [
   { id: 'all', label: 'Todas', icon: Clapperboard },
   { id: 'youtube', label: 'YouTube', icon: Tv },
-  { id: 'mp4', label: 'MP4', icon: Film },
+  { id: 'vimeo', label: 'Vimeo', icon: Video },
+  { id: 'mp4', label: 'Google Drive · MP4', icon: Cloud },
 ]
 
 export default function PublicRooms() {
@@ -18,6 +20,8 @@ export default function PublicRooms() {
   const [tab, setTab] = useState<RoomTab>('public')
   const [filter, setFilter] = useState<MediaFilter>('all')
   const [query, setQuery] = useState('')
+  const [onlyPlaying, setOnlyPlaying] = useState(false)
+  const [order, setOrder] = useState<'activity' | 'recent'>('activity')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reloadVersion, setReloadVersion] = useState(0)
@@ -55,14 +59,8 @@ export default function PublicRooms() {
   }, [reloadVersion])
 
   const filteredRooms = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase('pt-BR')
-    return rooms.filter((room) => {
-      if (filter !== 'all' && room.media_provider !== filter) return false
-      if (!normalizedQuery) return true
-      return [room.name, room.media_title ?? '', room.host_name]
-        .some((value) => value.toLocaleLowerCase('pt-BR').includes(normalizedQuery))
-    })
-  }, [filter, query, rooms])
+    return filterAndSortPublicRooms(rooms, { filter, query, onlyPlaying, order })
+  }, [filter, onlyPlaying, order, query, rooms])
 
   return (
     <section id="salas-publicas" className="relative overflow-hidden border-y border-white/[0.06] py-4">
@@ -75,6 +73,9 @@ export default function PublicRooms() {
         }
         @media (max-width: 767px) {
           .public-rooms-container { padding-inline: 24px; }
+        }
+        @media (min-width: 1921px) {
+          .public-rooms-container { max-width: 1440px; margin-inline: auto; padding-inline: 32px; }
         }
         @media (min-width: 1280px) {
           .public-rooms-header { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); align-items: end; gap: 24px; }
@@ -117,6 +118,24 @@ export default function PublicRooms() {
                   </button>
                 ))}
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" aria-pressed={onlyPlaying} onClick={() => setOnlyPlaying((value) => !value)} className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition ${onlyPlaying ? 'border-emerald-300/40 bg-emerald-300/10 text-emerald-100' : 'border-white/[0.08] bg-white/[0.025] text-white/60 hover:border-white/20 hover:text-white'}`}>
+                  <Radio className="h-3.5 w-3.5" />Tocando agora
+                </button>
+                <div className="relative inline-flex w-44 max-w-full items-center rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-xs text-white/60 transition hover:border-fuchsia-300/25 hover:bg-white/[0.045]">
+                  <ArrowDownWideNarrow aria-hidden="true" className="pointer-events-none absolute left-3 h-3.5 w-3.5" />
+                  <StyledSelect
+                    ariaLabel="Ordenar salas públicas"
+                    value={order}
+                    onChange={(value) => setOrder(value as 'activity' | 'recent')}
+                    options={[{ value: 'activity', label: 'Mais ativas' }, { value: 'recent', label: 'Mais recentes' }]}
+                    className="w-full"
+                    triggerClassName="w-full justify-center pl-5 text-xs text-white/75 hover:text-white"
+                    menuPlacement="center"
+                    menuClassName="w-44 max-w-[calc(100vw-2rem)]"
+                  />
+                </div>
+              </div>
             </div>}
             </div>
           </div>
@@ -137,9 +156,9 @@ export default function PublicRooms() {
               ) : (
                 <div className="flex min-h-48 flex-col items-center justify-center rounded-3xl border border-dashed border-white/[0.12] bg-white/[0.02] px-5 text-center">
                   <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-fuchsia-300/15 bg-fuchsia-400/[0.08] text-fuchsia-200"><UsersRound className="h-5 w-5" /></span>
-                  <h3 className="mt-3 font-semibold text-white">{query || filter !== 'all' ? 'Nenhuma sala encontrada' : 'Ainda não há salas públicas ao vivo'}</h3>
-                  <p className="mt-1 max-w-md text-sm text-white/50">{query || filter !== 'all' ? 'Tente outro termo ou filtro, ou crie uma nova sala para começar.' : 'Quando alguém abrir uma sessão pública, ela aparecerá aqui automaticamente.'}</p>
-                  {query && <button type="button" onClick={() => { setQuery(''); setFilter('all') }} className="mt-3 text-sm font-semibold text-fuchsia-200 hover:text-white">Limpar filtros</button>}
+                  <h3 className="mt-3 font-semibold text-white">{query || filter !== 'all' || onlyPlaying ? 'Nenhuma sala encontrada' : 'Ainda não há salas públicas ao vivo'}</h3>
+                  <p className="mt-1 max-w-md text-sm text-white/50">{query || filter !== 'all' || onlyPlaying ? 'Tente outro termo ou filtro, ou crie uma nova sala para começar.' : 'Quando alguém abrir uma sessão pública, ela aparecerá aqui automaticamente.'}</p>
+                  {(query || filter !== 'all' || onlyPlaying) && <button type="button" onClick={() => { setQuery(''); setFilter('all'); setOnlyPlaying(false) }} className="mt-3 text-sm font-semibold text-fuchsia-200 hover:text-white">Limpar filtros</button>}
                   <Link to="/create" className="btn-primary mt-4 !py-2.5">Criar uma sala</Link>
                 </div>
               )}
@@ -161,25 +180,30 @@ export default function PublicRooms() {
 
 function PublicRoomCard({ room, onJoin }: { room: PublicRoom; onJoin: () => void }) {
   const isYouTube = room.media_provider === 'youtube'
+  const isGoogleDrive = room.media_provider === 'google_drive'
+  const isVimeo = room.media_provider === 'vimeo'
   const videoTitle = room.media_title?.trim()
 
   return (
     <article className="group flex min-h-[172px] gap-3 rounded-3xl border border-white/[0.09] bg-[linear-gradient(145deg,rgba(28,14,43,.9),rgba(15,9,28,.92))] p-2.5 shadow-[0_12px_35px_rgba(0,0,0,.16)] transition duration-200 hover:-translate-y-0.5 hover:border-fuchsia-300/25 hover:bg-white/[0.055] sm:gap-4 sm:p-3">
       <div className="relative w-[34%] max-w-[150px] shrink-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[radial-gradient(ellipse_at_bottom_left,rgba(236,72,153,.38),transparent_55%),linear-gradient(135deg,#26123d,#0b1028)] sm:w-[38%]">
         {room.thumbnail_url ? <img src={room.thumbnail_url} alt="" loading="lazy" className="h-full min-h-[148px] w-full object-cover transition duration-500 group-hover:scale-105" /> : <div className="flex h-full min-h-[148px] items-center justify-center text-white/65">{isYouTube ? <Video className="h-9 w-9" /> : <Film className="h-9 w-9" />}</div>}
-        <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full border border-white/15 bg-fuchsia-600/85 px-2.5 py-1 text-[10px] font-bold text-white shadow-lg backdrop-blur"> <span className="h-1.5 w-1.5 rounded-full bg-white" /> AO VIVO</span>
+        <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full border border-white/15 bg-fuchsia-600/85 px-2.5 py-1 text-[10px] font-bold text-white shadow-lg backdrop-blur"> <span className="h-1.5 w-1.5 rounded-full bg-white" />{room.is_playing ? 'TOCANDO' : 'AO VIVO · PAUSADA'}</span>
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col py-1">
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0"><p className="truncate text-[10px] font-semibold uppercase tracking-[.14em] text-fuchsia-200/70">Sala pública</p><h3 className="mt-1 line-clamp-1 font-display text-sm font-bold text-white sm:text-base" title={room.name}>{room.name}</h3></div>
+          <div className="min-w-0"><p className="truncate text-[10px] font-semibold uppercase tracking-[.14em] text-fuchsia-200/70">Sala pública</p><h3 className="line-clamp-1 responsive-full-text-clamp mt-1 font-display text-sm font-bold text-white sm:text-base" title={room.name}>{room.name}</h3></div>
           <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-sky-100/75 sm:text-xs"><UsersRound className="h-3.5 w-3.5" />{room.online_count} online</span>
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <span className="rounded-full border border-fuchsia-300/15 bg-fuchsia-400/[0.1] px-2.5 py-1 text-[10px] text-fuchsia-100/85">{isYouTube ? 'YouTube' : videoTitle ? 'MP4' : 'Aguardando vídeo'}</span>
-          {videoTitle && <span className="max-w-full truncate rounded-full border border-white/[0.08] bg-white/[0.045] px-2.5 py-1 text-[10px] text-white/65" title={videoTitle}>{videoTitle}</span>}
+          <span title={isGoogleDrive ? 'Google Drive · MP4' : undefined} className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-300/15 bg-fuchsia-400/[0.1] px-2.5 py-1 text-[10px] text-fuchsia-100/85">
+            {isGoogleDrive && <Cloud className="h-3 w-3 shrink-0" />}
+            {isYouTube ? 'YouTube' : isVimeo ? 'Vimeo' : isGoogleDrive ? <>Google Drive <span className="text-fuchsia-100/55">· MP4</span></> : videoTitle ? 'MP4' : 'Aguardando vídeo'}
+          </span>
+          {videoTitle && <span className="truncate responsive-full-text max-w-full rounded-full border border-white/[0.08] bg-white/[0.045] px-2.5 py-1 text-[10px] text-white/65" title={videoTitle}>{videoTitle}</span>}
         </div>
-        <p className="mt-2 truncate text-[11px] text-white/50">Anfitrião <span className="font-medium text-fuchsia-200">{room.host_name}</span></p>
+        <p className="truncate responsive-full-text mt-2 text-[11px] text-white/50">Anfitrião <span className="font-medium text-fuchsia-200">{room.host_name}</span></p>
         <button type="button" onClick={onJoin} className="btn-primary mt-auto w-full !gap-2 !py-2 !text-xs sm:!py-2.5 sm:!text-sm"><UsersRound className="h-4 w-4" />Entrar agora</button>
       </div>
     </article>

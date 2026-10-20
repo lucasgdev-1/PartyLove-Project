@@ -70,3 +70,9 @@ def init_db() -> None:
                         "SELECT media.type FROM media WHERE media.room_id = rooms.id ORDER BY media.id LIMIT 1"
                         "), 'mp4')"
                     ))
+        if inspector.has_table("media"):
+            columns = {column["name"] for column in inspector.get_columns("media")}
+            if "added_by" not in columns:
+                column_type = Base.metadata.tables["media"].c.added_by.type
+                compiled_type = column_type.compile(dialect=connection.dialect)
+                connection.execute(text(f"ALTER TABLE media ADD COLUMN added_by {compiled_type}"))
