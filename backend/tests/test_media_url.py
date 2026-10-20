@@ -24,6 +24,30 @@ class MediaUrlTests(unittest.TestCase):
         url = "https://example.com/film.MP4?token=signature"
         self.assertEqual(normalize_media_url(url)[:2], ("mp4", url))
 
+    def test_vimeo_public_and_unlisted_links_are_canonicalized(self):
+        cases = [
+            ("https://vimeo.com/123456789", "https://vimeo.com/123456789"),
+            ("https://www.vimeo.com/123456789/abcDEF12", "https://vimeo.com/123456789/abcDEF12"),
+            ("https://player.vimeo.com/video/123456789?h=abcDEF12", "https://vimeo.com/123456789/abcDEF12"),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                provider, url, title = normalize_media_url(source)
+                self.assertEqual(provider, "vimeo")
+                self.assertEqual(url, expected)
+                self.assertIn("Vimeo", title)
+
+    def test_vimeo_rejects_profiles_and_untrusted_hosts(self):
+        for source in ["https://vimeo.com/channels/staffpicks", "https://vimeo.com.evil.test/123", "https://vimeo.com/abc"]:
+            with self.subTest(source=source):
+                with self.assertRaises(ValueError):
+                    normalize_media_url(source)
+
+    def test_vimeo_unlisted_video_hash_is_not_treated_as_the_video_id(self):
+        provider, url, _ = normalize_media_url("https://vimeo.com/123456789/abcDEF12")
+        self.assertEqual(provider, "vimeo")
+        self.assertEqual(url, "https://vimeo.com/123456789/abcDEF12")
+
     def test_rejects_playlists_channels_invalid_ids_and_unsupported_web_pages(self):
         for link in [
             "https://youtube.com/playlist?list=test",

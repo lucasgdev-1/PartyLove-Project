@@ -89,7 +89,7 @@ export interface Room {
   name: string
   host_id: number
   is_private: boolean
-  media_provider: 'youtube' | 'mp4' | 'google_drive'
+  media_provider: 'youtube' | 'mp4' | 'google_drive' | 'vimeo'
   visibility: 'public' | 'private' | 'friends'
   created_at: string
   expires_at: string | null
@@ -102,8 +102,9 @@ export interface PublicRoom {
   name: string
   host_name: string
   online_count: number
+  is_playing: boolean
   media_title: string | null
-  media_provider: 'youtube' | 'mp4' | 'google_drive' | null
+  media_provider: 'youtube' | 'mp4' | 'google_drive' | 'vimeo' | null
   thumbnail_url: string | null
   created_at: string
 }
@@ -175,6 +176,65 @@ export interface UpdateProfilePayload {
   new_password?: string
   avatar_data?: string
 }
+
+export interface SocialUser {
+  user_id: number
+  username: string
+  avatar_data: string | null
+  created_at?: string
+  online?: boolean
+}
+
+export interface SocialRequest extends SocialUser {
+  id: number
+}
+
+export interface SocialRoomInvite {
+  id: number
+  room_code: string
+  room_name: string
+  inviter: SocialUser
+  created_at: string
+  expires_at: string
+}
+
+export interface RoomReportSummary {
+  id: number
+  reporter_username: string
+  target_username: string | null
+  reason: 'harassment' | 'spam' | 'inappropriate' | 'other'
+  details: string | null
+  status: 'pending' | 'reviewed' | 'dismissed'
+  created_at: string
+}
+
+async function socialFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = {
+    ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(await authHeaders()),
+    ...init.headers,
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers })
+  return handle<T>(res)
+}
+
+export const getSocialFriends = () => socialFetch<{ friends: SocialUser[] }>('/social/friends')
+export const touchPresence = () => socialFetch<void>('/social/presence', { method: 'POST' })
+export const clearPresence = () => socialFetch<void>('/social/presence', { method: 'DELETE' })
+export const removeFriend = (friendUserId: number) => socialFetch<void>(`/social/friends/${friendUserId}`, { method: 'DELETE' })
+export const getSocialRequests = () => socialFetch<{ incoming: SocialRequest[]; outgoing: SocialRequest[] }>('/social/requests')
+export const getSocialBlocks = () => socialFetch<{ blocked: SocialUser[] }>('/social/blocks')
+export const getSocialRoomInvites = () => socialFetch<{ incoming: SocialRoomInvite[] }>('/social/room-invites')
+export const sendFriendRequest = (username: string) => socialFetch<SocialUser>('/social/requests', { method: 'POST', body: JSON.stringify({ username }) })
+export const acceptFriendRequest = (id: number) => socialFetch<SocialUser>(`/social/requests/${id}/accept`, { method: 'POST' })
+export const removeSocialRequest = (id: number) => socialFetch<void>(`/social/requests/${id}`, { method: 'DELETE' })
+export const blockSocialUser = (username: string) => socialFetch<void>('/social/blocks', { method: 'POST', body: JSON.stringify({ username }) })
+export const unblockSocialUser = (userId: number) => socialFetch<void>(`/social/blocks/${userId}`, { method: 'DELETE' })
+export const acceptSocialRoomInvite = (id: number) => socialFetch<{ room_code: string }>(`/social/room-invites/${id}/accept`, { method: 'POST' })
+export const dismissSocialRoomInvite = (id: number) => socialFetch<void>(`/social/room-invites/${id}`, { method: 'DELETE' })
+export const createRoomReport = (payload: { room_code: string; target_user_id?: number; reason: RoomReportSummary['reason']; details?: string }) => socialFetch<{ id: number; status: string }>('/reports', { method: 'POST', body: JSON.stringify(payload) })
+export const getRoomReports = (roomCode: string) => socialFetch<{ reports: RoomReportSummary[] }>(`/reports/rooms/${encodeURIComponent(roomCode)}`)
+export const reviewRoomReport = (reportId: number, status: 'reviewed' | 'dismissed') => socialFetch<{ id: number; status: string }>(`/reports/${reportId}`, { method: 'PATCH', body: JSON.stringify({ status }) })
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = getToken()
@@ -273,14 +333,22 @@ export async function getPublicRooms(signal?: AbortSignal): Promise<PublicRoom[]
   return handle<PublicRoom[]>(res)
 }
 
-export async function joinRoom(code: string, guestName: string): Promise<Room> {
+export async function joinRoom(code: string, guestName: string, inviteToken?: string): Promise<Room> {
   const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
   const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/join`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ guest_name: guestName }),
+    body: JSON.stringify({ guest_name: guestName, ...(inviteToken ? { invite_token: inviteToken } : {}) }),
   })
   return handle<Room>(res)
+}
+
+export async function createRoomInvite(code: string): Promise<{ invite_token: string }> {
+  const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/invite`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  return handle<{ invite_token: string }>(res)
 }
 
 async function handle<T>(res: Response): Promise<T> {
@@ -304,6 +372,7 @@ async function handle<T>(res: Response): Promise<T> {
 
     throw new Error('Erro na requisição')
   }
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
@@ -316,7 +385,7 @@ export async function searchYouTube(query: string): Promise<YouTubeSearchResult[
 
 export async function updateRoomVisibility(
   code: string,
-  visibility: 'public' | 'private',
+  visibility: 'public' | 'private' | 'friends',
 ): Promise<Room> {
   const headers = { 'Content-Type': 'application/json', ...(await authHeaders()) }
   const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(code)}/visibility`, {
@@ -325,4 +394,11 @@ export async function updateRoomVisibility(
     body: JSON.stringify({ visibility }),
   })
   return handle<Room>(res)
+}
+
+export async function createSocialRoomInvite(room_code: string, recipient_id: number): Promise<{ id: number; status: string; expires_at: string }> {
+  return socialFetch('/social/room-invites', {
+    method: 'POST',
+    body: JSON.stringify({ room_code, recipient_id }),
+  })
 }

@@ -3,6 +3,8 @@ import { Eye, EyeOff, Volume2, VolumeX, Play } from 'lucide-react'
 import { createPlaybackFollower, PlaybackSnapshot, type PlaybackMedia } from './playbackFollower'
 import VideoReactions, { FloatingReaction } from './VideoReactions'
 import YouTubeEmbed from './YouTubeEmbed'
+import VimeoEmbed from './VimeoEmbed'
+import { parseVimeoUrl } from './vimeoMedia'
 import { isPlaybackEventFromViewer } from './playbackEvent'
 import { shouldMuteForAutoplay } from './youtubeMedia'
 import { getDriveImportStatus, getDrivePlaybackUrl } from '../services/api'
@@ -20,8 +22,9 @@ interface PlayerProps {
   roomCode?: string
   mediaUrl?: string | null
   mediaId?: number
-  mediaType?: 'mp4' | 'youtube' | 'google_drive'
+  mediaType?: 'mp4' | 'youtube' | 'google_drive' | 'vimeo'
   youtubeVideoId?: string | null
+  fillAvailableHeight?: boolean
   initialPlayback?: { position: number; playing: boolean } | null
   readOnly?: boolean
   onProgress?: (info: { currentTime: number; duration: number }) => void
@@ -35,6 +38,7 @@ interface PlayerProps {
   onToggleReactions?: () => void
   onReact?: (emoji: string) => void
   reactionsEnabled?: boolean
+  onEnded?: () => void
 }
 
 function formatTime(seconds: number): string {
@@ -57,6 +61,7 @@ export default function Player({
   mediaId,
   mediaType = 'mp4',
   youtubeVideoId = null,
+  fillAvailableHeight = false,
   initialPlayback,
   readOnly = false,
   onProgress,
@@ -70,6 +75,7 @@ export default function Player({
   onToggleReactions,
   onReact,
   reactionsEnabled = true,
+  onEnded,
 }: PlayerProps) {
   const videoRef = useRef<PlaybackMedia | null>(null)
   const isHostRef = useRef(isHost)
@@ -246,7 +252,7 @@ export default function Player({
   }, [playerEvent, username, participantId, mediaId])
 
   useEffect(() => {
-    if (mediaType !== 'youtube') return
+    if (mediaType !== 'youtube' && mediaType !== 'vimeo') return
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -308,8 +314,8 @@ export default function Player({
       sendLocal('player_play')
     }
     const handlePause = () => {
-      if (mediaType === 'youtube' && latestPlaybackRef.current?.playing && (document.hidden || resumeAfterVisibilityRef.current)) {
-        // Some browsers pause embedded YouTube players when a tab is hidden.
+      if ((mediaType === 'youtube' || mediaType === 'vimeo') && latestPlaybackRef.current?.playing && (document.hidden || resumeAfterVisibilityRef.current)) {
+        // Some browsers pause embedded players when a tab is hidden.
         // Reassert playback while hidden and keep that interruption out of room state.
         if (document.hidden && !readOnly && video.paused) tryPlay(video)
         return
@@ -321,18 +327,23 @@ export default function Player({
       if (consumeEcho('seek')) return
       sendLocal('player_seek')
     }
+    const handleEnded = () => {
+      if (consumeEcho('pause')) return
+      sendLocal('player_pause')
+      if (isHost) onEnded?.()
+    }
 
     video.addEventListener('play', handlePlay)
     video.addEventListener('pause', handlePause)
     video.addEventListener('seeked', handleSeek)
-    video.addEventListener('ended', handlePause)
+    video.addEventListener('ended', handleEnded)
     return () => {
       video.removeEventListener('play', handlePlay)
       video.removeEventListener('pause', handlePause)
       video.removeEventListener('seeked', handleSeek)
-      video.removeEventListener('ended', handlePause)
+      video.removeEventListener('ended', handleEnded)
     }
-  }, [send, media, readOnly, mediaId, mediaType])
+  }, [send, media, readOnly, mediaId, mediaType, isHost, onEnded])
 
   // ── Heartbeat de posição ─────────────────────────────────────
   useEffect(() => {
@@ -488,15 +499,17 @@ export default function Player({
   function handleSourceError() {
     setLoadError(mediaType === 'google_drive'
       ? 'Não foi possível reproduzir a cópia temporária deste vídeo. Tente novamente ou peça ao anfitrião para selecionar outro arquivo.'
-      : 'Não foi possível carregar o vídeo desta sala. Verifique se o link MP4 está acessível.')
+      : mediaType === 'vimeo'
+        ? 'Não foi possível carregar este vídeo do Vimeo. Verifique se ele permite incorporação e tente novamente.'
+        : 'Não foi possível carregar o vídeo desta sala. Verifique se o link MP4 está acessível.')
   }
 
   return (
     <div
       ref={wrapRef}
-      className="relative flex w-full flex-col overflow-hidden rounded-2xl border border-fuchsia-300/35 bg-black shadow-[0_10px_40px_rgba(190,55,210,.13)]"
+      className={`relative flex w-full flex-col overflow-hidden rounded-2xl border border-fuchsia-300/35 bg-black shadow-[0_10px_40px_rgba(190,55,210,.13)] ${fillAvailableHeight ? 'lg:h-full' : ''}`}
     >
-      <div className={`group relative aspect-video w-full ${mediaType === 'youtube' ? 'min-h-[200px]' : ''}`}>
+      <div className={`group relative aspect-video w-full ${mediaType === 'youtube' || mediaType === 'vimeo' ? 'min-h-[200px]' : ''} ${fillAvailableHeight ? 'lg:flex-auto' : ''}`}>
       {mediaType === 'google_drive' && !effectiveMediaUrl ? (
         <div role="status" className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-white/65">
           <span className="h-8 w-8 rounded-full border-2 border-fuchsia-300/25 border-t-fuchsia-300 animate-spin" />
@@ -506,10 +519,12 @@ export default function Player({
       ) : !effectiveMediaUrl ? (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-white/55">
           <span className="font-medium text-white/75">Nenhum vídeo selecionado</span>
-          <span>Cole um link do YouTube na fila abaixo do player para começar a sessão.</span>
+          <span>{mediaType === 'vimeo' ? 'Adicione um link do Vimeo na fila abaixo do player para começar a sessão.' : mediaType === 'youtube' ? 'Cole um link do YouTube na fila abaixo do player para começar a sessão.' : 'Adicione um vídeo à fila abaixo do player para começar a sessão.'}</span>
         </div>
       ) : mediaType === 'youtube' && youtubeVideoId ? (
         <YouTubeEmbed key={`${youtubeVideoId}:${retryCount}`} videoId={youtubeVideoId} readOnly={readOnly} autoplayMuted={shouldMuteForAutoplay(isHost, initialPlayback?.playing === true)} onReady={attachMedia} onError={setLoadError} />
+      ) : mediaType === 'vimeo' && mediaUrl && parseVimeoUrl(mediaUrl) ? (
+        <VimeoEmbed key={`${mediaUrl}:${retryCount}`} video={parseVimeoUrl(mediaUrl)!} readOnly={readOnly} onReady={attachMedia} onError={setLoadError} />
       ) : (
         <video
           key={`${mediaUrl}:${retryCount}`}
@@ -520,7 +535,7 @@ export default function Player({
           playsInline
           preload="auto"
           onError={handleSourceError}
-          className="h-full w-full"
+          className="h-full w-full object-contain"
         />
       )}
       {effectiveMediaUrl && !loadError && <VideoReactions

@@ -1,10 +1,11 @@
 import secrets
 import string
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.login_rate_limit import LoginAttemptLimiter
 from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token
 from app.api.deps import get_current_user
@@ -20,6 +21,10 @@ from app.schemas.auth import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+_login_limiter = LoginAttemptLimiter(
+    max_attempts=settings.LOGIN_RATE_LIMIT_ATTEMPTS,
+    window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+)
 
 # ── Códigos de redefinição (modo dev: sem SMTP) ────────────────
 # Em produção, este dicionário em memória seria substituído por um
@@ -109,7 +114,16 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    client_key = request.client.host if request.client else "unknown"
+    retry_after = _login_limiter.check(client_key)
+    if retry_after:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas tentativas de login. Aguarde antes de tentar novamente.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     identifier = payload.identifier.strip()
     is_email = "@" in identifier
 

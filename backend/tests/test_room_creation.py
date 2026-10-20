@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.database import Base
 from app.models import Media, PlaybackState, RoomParticipant, User
 from app.schemas.room import RoomCreate
-from app.services.room_service import GuestNotAllowedError, create_room, join_room
+from app.services.room_service import GuestNotAllowedError, RoomInviteRequiredError, create_room, join_room
 
 
 class RoomCreationTests(unittest.TestCase):
@@ -43,7 +43,14 @@ class RoomCreationTests(unittest.TestCase):
         self.assertEqual(playback.media_id, media.id)
         self.assertFalse(playback.playing)
         self.assertEqual(media.url, "https://www.youtube.com/watch?v=M7lc1UVf-VE")
+        self.assertEqual(media.added_by, "Host")
         self.assertEqual(participant.role, "host")
+
+    def test_vimeo_room_uses_the_vimeo_provider_and_keeps_the_unlisted_hash(self):
+        room = create_room(self.db, RoomCreate(name="Vimeo", video_url="https://vimeo.com/123456789/abcDEF12"), self.host)
+        media = self.db.query(Media).filter_by(room_id=room.id).one()
+        self.assertEqual(room.media_provider, "vimeo")
+        self.assertEqual(media.url, "https://vimeo.com/123456789/abcDEF12")
 
     def test_private_room_rejects_guest_join(self):
         room = create_room(
@@ -53,6 +60,18 @@ class RoomCreationTests(unittest.TestCase):
         )
         with self.assertRaises(GuestNotAllowedError):
             join_room(self.db, room.code, guest_name="Visitante")
+
+    def test_private_room_requires_invite_for_new_account_membership(self):
+        room = create_room(self.db, RoomCreate(name="Sala privada", is_private=True), self.host)
+        visitor = User(username="Visitante", password_hash="account")
+        self.db.add(visitor)
+        self.db.commit()
+
+        with self.assertRaises(RoomInviteRequiredError):
+            join_room(self.db, room.code, user=visitor)
+
+        joined = join_room(self.db, room.code, user=visitor, invite_authorized=True)
+        self.assertEqual(joined.id, room.id)
 
 
 if __name__ == "__main__":

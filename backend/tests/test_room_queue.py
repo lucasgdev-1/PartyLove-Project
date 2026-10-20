@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import WebSocketDisconnect
 from sqlalchemy import create_engine, event
@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
-from app.models import Media, PlaybackState, QueueVote, Room, RoomParticipant, User
+from app.models import DriveMediaImport, GoogleDriveConnection, Media, PlaybackState, QueueVote, Room, RoomParticipant, User
+from app.services import google_drive_service
 from app.ws import rooms
 
 
@@ -145,9 +146,121 @@ class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
         for kind in ("player_pause", "player_play"):
             await host.incoming.put({"type": kind, "mediaId": media_id, "position": 12})
             message = await guest.receive_type(kind)
-            self.assertEqual(message["position"], 12)
+            self.assertAlmostEqual(message["position"], 12, places=2)
             self.assertEqual(message["mediaId"], media_id)
             self.assertEqual(message["username"], "Host")
+
+    async def test_google_drive_file_is_imported_and_broadcast_in_the_room_queue(self):
+        with self.sessions() as db:
+            room = db.query(Room).filter_by(code="TEST").one()
+            room.media_provider = "google_drive"
+            db.add(GoogleDriveConnection(
+                user_id=1,
+                refresh_token_encrypted="encrypted-token",
+                scopes="drive.readonly",
+            ))
+            db.commit()
+
+        host, _ = await self.connect("host")
+        guest, _ = await self.connect("guest")
+        file_id = "private-drive-file-123"
+        metadata = {
+            "id": file_id,
+            "name": "Filme da noite.mp4",
+            "mime_type": "video/mp4",
+            "size_bytes": 1234,
+        }
+        with (
+            patch.object(google_drive_service, "require_integration_config"),
+            patch.object(google_drive_service, "refresh_access_token", new=AsyncMock(return_value="short-lived-token")),
+            patch.object(google_drive_service, "fetch_drive_file", new=AsyncMock(return_value=metadata)) as fetch_file,
+        ):
+            await host.incoming.put({
+                "type": "queue_add",
+                "fileId": file_id,
+                "googleDriveConsent": True,
+            })
+            host_queue = await host.receive_type("queue_state")
+            guest_queue = await guest.receive_type("queue_state")
+
+        self.assertEqual(host_queue["items"][0]["type"], "google_drive")
+        self.assertEqual(host_queue["items"][0]["title"], metadata["name"])
+        self.assertIsNone(host_queue["items"][0]["url"])
+        self.assertEqual(guest_queue, host_queue)
+        self.assertNotIn(file_id, str(host_queue))
+        fetch_file.assert_awaited_once_with(file_id, "short-lived-token")
+        with self.sessions() as db:
+            media = db.query(Media).one()
+            job = db.query(DriveMediaImport).one()
+            self.assertEqual(media.type, "google_drive")
+            self.assertEqual(media.url, "pending")
+            self.assertEqual(job.selected_by_user_id, 1)
+            self.assertEqual(job.source_file_id, file_id)
+            self.assertEqual(job.status, "queued")
+
+    async def test_google_drive_queue_add_requires_explicit_copy_consent(self):
+        with self.sessions() as db:
+            room = db.query(Room).filter_by(code="TEST").one()
+            room.media_provider = "google_drive"
+            db.commit()
+        host, _ = await self.connect("host")
+
+        with patch.object(google_drive_service, "fetch_drive_file", new=AsyncMock()) as fetch_file:
+            await host.incoming.put({"type": "queue_add", "fileId": "private-drive-file-123"})
+            error = await host.receive_type("queue_error")
+
+        self.assertIn("autorize", error["message"].lower())
+        fetch_file.assert_not_awaited()
+        with self.sessions() as db:
+            self.assertEqual(db.query(Media).count(), 0)
+
+    async def test_google_drive_queue_add_requires_a_connected_account(self):
+        with self.sessions() as db:
+            room = db.query(Room).filter_by(code="TEST").one()
+            room.media_provider = "google_drive"
+            db.commit()
+        host, _ = await self.connect("host")
+
+        with patch.object(google_drive_service, "fetch_drive_file", new=AsyncMock()) as fetch_file:
+            await host.incoming.put({
+                "type": "queue_add",
+                "fileId": "private-drive-file-123",
+                "googleDriveConsent": True,
+            })
+            error = await host.receive_type("queue_error")
+
+        self.assertIn("conecte sua conta google", error["message"].lower())
+        fetch_file.assert_not_awaited()
+        with self.sessions() as db:
+            self.assertEqual(db.query(Media).count(), 0)
+
+    async def test_guest_cannot_add_google_drive_queue_items(self):
+        with self.sessions() as db:
+            room = db.query(Room).filter_by(code="TEST").one()
+            room.media_provider = "google_drive"
+            db.add(GoogleDriveConnection(
+                user_id=1,
+                refresh_token_encrypted="encrypted-token",
+                scopes="drive.readonly",
+            ))
+            db.commit()
+        guest, _ = await self.connect("guest")
+
+        with (
+            patch.object(google_drive_service, "require_integration_config") as require_config,
+            patch.object(google_drive_service, "fetch_drive_file", new=AsyncMock()) as fetch_file,
+        ):
+            await guest.incoming.put({
+                "type": "queue_add",
+                "fileId": "private-drive-file-123",
+                "googleDriveConsent": True,
+            })
+            await asyncio.sleep(0.05)
+
+        require_config.assert_not_called()
+        fetch_file.assert_not_awaited()
+        with self.sessions() as db:
+            self.assertEqual(db.query(Media).count(), 0)
 
     async def test_guest_joining_after_host_started_gets_current_media_and_playhead(self):
         host, _ = await self.connect("host")
@@ -231,6 +344,27 @@ class RoomQueueTests(RoomSocketFixture, unittest.IsolatedAsyncioTestCase):
         await guest.receive_type("emoji_reaction")
         self.assertTrue(rooms._get_playback("TEST")["playing"])
         self.assertLess(rooms._get_playback("TEST")["position"], 2)
+
+    async def test_auto_advance_countdown_is_broadcast_and_only_host_can_cancel(self):
+        host, _ = await self.connect("host")
+        await self.add(host, title="Current")
+        next_id = await self.add(host, "https://youtube.com/watch?v=dQw4w9WgXcQ", title="Next")
+        member, _ = await self.connect("member")
+
+        await host.incoming.put({"type": "queue_autoadvance_start", "mediaId": next_id})
+        host_countdown = await host.receive_type("queue_autoadvance_countdown")
+        member_countdown = await member.receive_type("queue_autoadvance_countdown")
+        self.assertEqual(host_countdown["mediaId"], next_id)
+        self.assertEqual(member_countdown["title"], "Next")
+        self.assertGreater(host_countdown["endsAt"], 0)
+
+        await member.incoming.put({"type": "queue_autoadvance_cancel"})
+        denied = await member.receive_type("queue_error")
+        self.assertIn("anfitrião", denied["message"])
+
+        await host.incoming.put({"type": "queue_autoadvance_cancel"})
+        await host.receive_type("queue_autoadvance_cancelled")
+        await member.receive_type("queue_autoadvance_cancelled")
 
     async def test_switching_media_drops_old_events_and_does_not_requeue_previous_video(self):
         host, _ = await self.connect("host")

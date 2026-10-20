@@ -18,22 +18,25 @@
 
 | 🍿 Assistir junto | 💬 Curtir em grupo | 🏠 Encontrar uma sala |
 |:---|:---|:---|
-| Reproduzir YouTube e links diretos de MP4 com controles sincronizados. Ao voltar ou reconectar, o player recupera o estado da sala. | Conversar em tempo real, mencionar participantes, usar emojis e enviar reações flutuantes sobre o vídeo. | Descobrir salas públicas ao vivo na página inicial ou entrar em uma sala privada por convite. |
+| Reproduzir YouTube, Vimeo, MP4 direto e vídeos importados do Google Drive com controles sincronizados. Ao voltar ou reconectar, o player recupera o estado da sala. | Conversar em tempo real, mencionar participantes, usar emojis e enviar reações flutuantes sobre o vídeo. | Descobrir salas públicas, entrar por convite e acessar salas exclusivas para amigos. |
 
 ### Recursos do produto
 
-- **Salas e convites:** crie uma sala autenticada, compartilhe o código ou link de convite e receba participantes. Salas públicas aparecem no lobby enquanto estão ao vivo.
+- **Salas e convites:** crie uma sala pública, privada ou somente para amigos; compartilhe código/link ou convide um amigo diretamente. A API e o WebSocket verificam as permissões de entrada.
 - **Reprodução sincronizada:** controles compartilhados de play, pausa e posição para YouTube e MP4, com recuperação de estado ao reconectar ou atualizar a página.
-- **YouTube dentro do app:** pesquise vídeos na criação da sala e adicione-os sem sair do LoveParty. A reprodução continua no player incorporado do YouTube.
+- **YouTube dentro do app:** pesquise vídeos na criação da sala ou no painel da fila e adicione-os sem sair do LoveParty. A reprodução continua no player incorporado do YouTube.
+- **Vimeo:** use vídeos públicos ou não listados que permitam incorporação, com player e validação de URL próprios.
 - **Google Drive (opcional):** OAuth e seletor oficial, com importação em worker persistente para armazenamento temporário. No desenvolvimento local, os arquivos ficam em disco compartilhado pela API e pelo worker, sem exigir bucket pago.
-- **Fila colaborativa:** adicione vídeos compatíveis à sessão, vote no próximo e deixe o anfitrião controlar a ordem e o início.
+- **Fila colaborativa:** adicione vídeos compatíveis à sessão, inclusive seleção múltipla do Google Drive com consentimento para cópia temporária; vote no próximo, controle a ordem e use avanço automático opcional.
 - **Chat ao vivo:** histórico da sala, indicador de digitação, menções a participantes e seletor de emojis.
 - **Reações no vídeo:** reações animadas compartilhadas, com opção individual para ocultá-las.
-- **Anfitrião e moderação:** gerenciamento de participantes e ferramentas para cuidar da conversa e da sala.
+- **Amigos e presença:** envie e aceite solicitações, remova ou bloqueie pessoas, veja presença online e gerencie convites de sala recebidos.
+- **Anfitrião e moderação:** gerenciamento de participantes, privacidade da sala, denúncias de sala/participante e revisão dos relatos pelo anfitrião.
 - **Conta e perfil:** cadastro, login, recuperação de senha, edição de nome/e-mail/senha e foto de perfil.
-- **Interface responsiva:** páginas de início, criação e entrada em salas, conta, perfil e sala com identidade visual consistente.
+- **Descoberta e histórico:** filtros por provedor e atividade no lobby, além de salas visitadas recentemente no perfil.
+- **Interface responsiva:** conteúdo adaptado a larguras estreitas, intermediárias e ultrawide, com nomes e títulos completos fora da composição Full HD existente.
 
-> Salas para amigos, sistema de amizades, notificações sociais e integrações diretas com outros streamings ainda são propostas. Veja o [plano de evolução](PLANO_EVOLUCAO.md).
+> A integração com Google Drive depende de credenciais e de um worker configurados. A incorporação do Vimeo depende das permissões do próprio vídeo. Veja limites e próximas etapas no [plano de evolução](PLANO_EVOLUCAO.md).
 
 ## Tecnologias
 
@@ -42,7 +45,7 @@
 | Interface | React 18, TypeScript, Vite, Tailwind CSS e Lucide |
 | API e tempo real | Python, FastAPI e WebSockets |
 | Persistência | SQLAlchemy, PostgreSQL e SQLite para desenvolvimento |
-| Vídeo | Player incorporado do YouTube, vídeo MP4 por URL direta e importação temporária opcional do Google Drive |
+| Vídeo | Players incorporados do YouTube e Vimeo, MP4 por URL direta e importação temporária opcional do Google Drive |
 
 ## Rodar localmente
 
@@ -68,6 +71,7 @@ npm run dev
 ```
 
 Abra `http://localhost:5173`. Durante o desenvolvimento, o Vite encaminha `/api` e `/ws` para a API local na porta 8000.
+Para usar a porta mostrada nos exemplos de Google Drive, inicie com `npm run dev -- --port 3003` e inclua `http://localhost:3003` em `CORS_ORIGINS`.
 
 ### Configuração
 

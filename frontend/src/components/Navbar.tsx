@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useEffect, useState } from 'react'
 import { Play, LogIn, UserPlus, LogOut, Sparkles, CircleHelp, X, UsersRound, Clapperboard, MessageCircle, ListVideo, ShieldCheck } from 'lucide-react'
-import { avatarChangeEventName, getAvatarData, isAuthenticated, getUsername, logout } from '../services/api'
+import { avatarChangeEventName, clearPresence, getAvatarData, getSocialRequests, getSocialRoomInvites, isAuthenticated, getUsername, logout, touchPresence } from '../services/api'
 
 export default function Navbar() {
   const navigate = useNavigate()
@@ -12,6 +12,7 @@ export default function Navbar() {
   const authed = isAuthenticated()
   const username = getUsername()
   const [avatarData, setAvatarData] = useState(() => getAvatarData(username))
+  const [socialNotifications, setSocialNotifications] = useState(0)
 
   useEffect(() => {
     setAvatarData(getAvatarData(username))
@@ -23,7 +24,29 @@ export default function Navbar() {
     return () => window.removeEventListener(avatarChangeEventName, onAvatarChange)
   }, [username])
 
-  function handleLogout() {
+  useEffect(() => {
+    if (!authed) { setSocialNotifications(0); return }
+    let active = true
+    const refresh = async () => {
+      try {
+        const [requests, invites] = await Promise.all([getSocialRequests(), getSocialRoomInvites()])
+        if (active) setSocialNotifications((requests.incoming?.length ?? 0) + (invites.incoming?.length ?? 0))
+      } catch { /* O link continua acessível se os avisos não puderem ser carregados. */ }
+    }
+    void refresh()
+    const interval = window.setInterval(() => void refresh(), 30000)
+    return () => { active = false; window.clearInterval(interval) }
+  }, [authed])
+
+  useEffect(() => {
+    if (!authed) return
+    void touchPresence().catch(() => undefined)
+    const interval = window.setInterval(() => void touchPresence().catch(() => undefined), 15000)
+    return () => window.clearInterval(interval)
+  }, [authed])
+
+  async function handleLogout() {
+    await clearPresence().catch(() => undefined)
     logout()
     navigate('/')
   }
@@ -48,7 +71,7 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#0b0414]/90 shadow-[0_8px_30px_rgba(4,1,12,0.18)] backdrop-blur-xl">
-      <div className={`container-party grid grid-cols-[1fr_auto] items-center gap-3 md:grid-cols-[1fr_auto_1fr] ${location.pathname === '/' ? 'landing-navbar-inner' : 'h-[68px]'}`}>
+      <div className={`container-party grid h-auto min-h-[68px] grid-cols-[1fr_auto] items-center gap-3 xl:grid-cols-[1fr_auto_1fr] xl:h-[68px] ${location.pathname === '/' ? 'landing-navbar-inner' : ''} max-[380px]:grid-cols-2`}>
         <Link to="/" className="flex w-fit items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-party-gradient shadow-[0_0_18px_rgba(217,70,239,0.24)]">
             <Play className="h-4 w-4 text-white" fill="currentColor" />
@@ -58,7 +81,7 @@ export default function Navbar() {
           </span>
         </Link>
 
-        <nav aria-label="Navegação principal" className="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.035] p-1 text-sm text-white/70 shadow-inner shadow-white/[0.02] md:flex">
+        <nav aria-label="Navegação principal" className="hidden items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.035] p-1 text-sm text-white/70 shadow-inner shadow-white/[0.02] xl:flex">
           {isRoomPage ? (
             <>
               <button type="button" onClick={() => setGuide('how')} className="inline-flex items-center gap-2 rounded-full px-4 py-2 transition hover:bg-white/[0.07] hover:text-white"><CircleHelp className="h-4 w-4 text-fuchsia-300" />Como funciona</button>
@@ -72,14 +95,18 @@ export default function Navbar() {
           )}
         </nav>
 
-        <div className="flex items-center justify-self-end rounded-full border border-white/[0.07] bg-white/[0.025] p-1 sm:gap-1">
+        <div className="flex min-w-0 items-center justify-self-end rounded-full border border-white/[0.07] bg-white/[0.025] p-1 sm:gap-1 max-[380px]:col-span-2 max-[380px]:w-full max-[380px]:justify-end">
           {authed ? (
             <>
               <Link to="/profile" className="hidden items-center gap-2 rounded-full px-2 py-1 transition hover:bg-white/[0.06] sm:flex" title="Editar perfil">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-party-gradient text-sm font-bold text-white shadow-[0_0_14px_rgba(217,70,239,0.2)]">
                   {avatarData ? <img src={avatarData} alt="" className="h-full w-full rounded-full object-cover" /> : username.charAt(0).toUpperCase()}
                 </span>
-                <span className="max-w-[120px] truncate text-sm text-white/70">{username}</span>
+                <span className="truncate responsive-full-text max-w-[120px] text-sm text-white/70">{username}</span>
+              </Link>
+              <Link to="/friends" aria-label={socialNotifications ? `Amigos e convites, ${socialNotifications} notificações` : 'Amigos e convites'} title="Amigos e convites" className={`relative grid h-9 w-10 place-items-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/50 ${location.pathname === '/friends' ? 'border-fuchsia-300/30 bg-fuchsia-400/15 text-fuchsia-100 shadow-[0_0_16px_rgba(217,70,239,.18)]' : 'border-violet-300/15 bg-violet-400/[0.06] text-violet-100/85 hover:border-violet-300/30 hover:bg-violet-400/[0.12] hover:text-white'}`}>
+                <UsersRound aria-hidden="true" className="h-5 w-5" strokeWidth={2.1} />
+                {socialNotifications > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full border border-[#0b0414] bg-fuchsia-500 px-1 text-[9px] font-bold text-white shadow-[0_0_10px_rgba(217,70,239,.55)]">{socialNotifications > 9 ? '9+' : socialNotifications}</span>}
               </Link>
               <button onClick={handleLogout} className="btn-ghost inline-flex" title="Sair">
                 <LogOut className="h-4 w-4 text-fuchsia-300" />

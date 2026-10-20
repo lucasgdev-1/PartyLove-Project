@@ -3,14 +3,16 @@ import logging
 import math
 import time
 from uuid import uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Set, Tuple
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import Media, PlaybackState, QueueVote, Room, RoomGovernance, RoomParticipant, User
+from app.core.config import settings
+from app.models import DriveMediaImport, GoogleDriveConnection, Media, PlaybackState, QueueVote, Room, RoomGovernance, RoomParticipant, User
 from app.core.security import decode_access_token
 from app.services.chat_service import create_chat_message, get_chat_history, serialize_message
+from app.services import google_drive_service
 from app.services.moderation_service import get_blocked_participants, get_restriction, set_restriction
 from app.services.media_url import normalize_media_url
 
@@ -227,7 +229,8 @@ GUEST_FORBIDDEN_TYPES = {
 }
 CLIENT_EVENT_TYPES = GUEST_FORBIDDEN_TYPES | {"player_sync", "emoji_reaction"}
 GUEST_FORBIDDEN_TYPES |= {"queue_add", "queue_remove", "queue_start_next"}
-CLIENT_EVENT_TYPES |= {"queue_add", "queue_vote", "queue_remove", "queue_start_next"}
+GUEST_FORBIDDEN_TYPES |= {"queue_autoadvance_start", "queue_autoadvance_cancel"}
+CLIENT_EVENT_TYPES |= {"queue_add", "queue_vote", "queue_remove", "queue_start_next", "queue_autoadvance_start", "queue_autoadvance_cancel"}
 ADMIN_EVENT_TYPES = {"admin_transfer", "admin_remove", "admin_unblock", "admin_mute_chat", "admin_unmute_chat"}
 CLIENT_EVENT_TYPES |= ADMIN_EVENT_TYPES
 ALLOWED_REACTIONS = {"😂", "❤️", "🔥", "👏", "😮", "😢"}
@@ -268,6 +271,7 @@ def _serialize_media(media: Media, vote_count: int = 0) -> dict:
         "videoId": media.url.rsplit("v=", 1)[-1] if media.type == "youtube" else None,
         "title": media.title or media.url,
         "addedAt": media.added_at.isoformat() if media.added_at else None,
+        "addedBy": media.added_by,
         "votes": vote_count,
     }
 
@@ -428,6 +432,14 @@ async def ws_room(
         .filter(RoomParticipant.room_id == room.id, RoomParticipant.user_id == user.id)
         .first()
     )
+    if room.visibility == "friends":
+        from app.services.social_service import can_access_friends_room
+        if user.password_hash is None:
+            await _close_for_access_denied(websocket, "Esta sala é exclusiva para amigos. Entre com sua conta e peça ao anfitrião para adicionar você.")
+            return
+        if not can_access_friends_room(db, user.id, room.host_id):
+            await _close_for_access_denied(websocket, "Você ainda não faz parte da lista de amigos do anfitrião. Envie uma solicitação de amizade para entrar nesta sala.")
+            return
     if membership is None:
         await _close_for_access_denied(websocket, "Você não tem mais acesso a esta sala.")
         return
@@ -676,32 +688,100 @@ async def ws_room(
 
                 media_id = data.get("mediaId")
                 if msg_type == "queue_add":
-                    url = data.get("url")
-                    title = data.get("title")
-                    try:
-                        media_type, media_url, default_title = normalize_media_url(url)
-                    except ValueError as exc:
-                        await manager.send_json(websocket, {
-                            "type": "queue_error",
-                            "message": str(exc),
-                        })
-                        continue
-                    if media_type != room.media_provider:
-                        provider_name = "YouTube" if room.media_provider == "youtube" else "MP4"
-                        accepted = "links do YouTube" if room.media_provider == "youtube" else "URLs diretas de MP4"
-                        await manager.send_json(websocket, {
-                            "type": "queue_error",
-                            "message": f"Esta sala usa o player {provider_name}. Adicione somente {accepted}.",
-                        })
-                        continue
-                    media = Media(
-                        room_id=room.id,
-                        type=media_type,
-                        url=media_url,
-                        title=title.strip()[:200] if isinstance(title, str) and title.strip() else default_title,
-                    )
-                    db.add(media)
-                    db.commit()
+                    if room.media_provider == "google_drive":
+                        file_id = data.get("fileId")
+                        if data.get("googleDriveConsent") is not True:
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": "Autorize a cópia temporária do vídeo para adicioná-lo à fila.",
+                            })
+                            continue
+                        if not isinstance(file_id, str):
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": "Selecione um vídeo do Google Drive para adicioná-lo à fila.",
+                            })
+                            continue
+                        connection = db.query(GoogleDriveConnection).filter(
+                            GoogleDriveConnection.user_id == user.id,
+                            GoogleDriveConnection.revoked_at.is_(None),
+                        ).first()
+                        if connection is None:
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": "Conecte sua conta Google para selecionar vídeos do Drive.",
+                            })
+                            continue
+                        try:
+                            google_drive_service.require_integration_config()
+                            access_token = await google_drive_service.refresh_access_token(connection)
+                            drive_file = await google_drive_service.fetch_drive_file(file_id, access_token)
+                            media = Media(
+                                room_id=room.id,
+                                type="google_drive",
+                                url="pending",
+                                title=drive_file["name"][:200],
+                                added_by=username,
+                            )
+                            db.add(media)
+                            db.flush()
+                            db.add(DriveMediaImport(
+                                room_id=room.id,
+                                media_id=media.id,
+                                selected_by_user_id=user.id,
+                                source_file_id=drive_file["id"],
+                                source_filename=drive_file["name"],
+                                mime_type=drive_file["mime_type"],
+                                size_bytes=drive_file["size_bytes"],
+                                status="queued",
+                                expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.MEDIA_TEMP_TTL_HOURS),
+                            ))
+                            db.commit()
+                        except HTTPException as exc:
+                            db.rollback()
+                            detail = exc.detail
+                            message = detail.get("message") if isinstance(detail, dict) else detail
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": message if isinstance(message, str) else "Não foi possível adicionar este vídeo do Google Drive.",
+                            })
+                            continue
+                        except Exception:
+                            db.rollback()
+                            logger.warning("Google Drive video could not be added to room queue")
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": "Não foi possível adicionar este vídeo do Google Drive. Verifique a conexão da conta e tente novamente.",
+                            })
+                            continue
+                    else:
+                        url = data.get("url")
+                        title = data.get("title")
+                        try:
+                            media_type, media_url, default_title = normalize_media_url(url)
+                        except ValueError as exc:
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": str(exc),
+                            })
+                            continue
+                        if media_type != room.media_provider:
+                            provider_name = {"youtube": "YouTube", "vimeo": "Vimeo", "google_drive": "Google Drive"}.get(room.media_provider, "MP4")
+                            accepted = {"youtube": "links do YouTube", "vimeo": "links de vídeo do Vimeo", "google_drive": "vídeos do Google Drive"}.get(room.media_provider, "URLs diretas de MP4")
+                            await manager.send_json(websocket, {
+                                "type": "queue_error",
+                                "message": f"Esta sala usa o player {provider_name}. Adicione somente {accepted}.",
+                            })
+                            continue
+                        media = Media(
+                            room_id=room.id,
+                            type=media_type,
+                            url=media_url,
+                            title=title.strip()[:200] if isinstance(title, str) and title.strip() else default_title,
+                            added_by=username,
+                        )
+                        db.add(media)
+                        db.commit()
                 elif msg_type == "queue_vote":
                     if not isinstance(media_id, int) or isinstance(media_id, bool):
                         continue
@@ -798,6 +878,31 @@ async def ws_room(
                     })
 
                 await manager.broadcast_to_room(code, _queue_snapshot(db, room))
+                continue
+
+            if msg_type in {"queue_autoadvance_start", "queue_autoadvance_cancel"}:
+                fresh_room = db.query(Room).filter(Room.id == room.id).populate_existing().first()
+                fresh_membership = db.query(RoomParticipant).filter(
+                    RoomParticipant.room_id == room.id,
+                    RoomParticipant.user_id == user.id,
+                ).populate_existing().first()
+                if is_guest or not fresh_room or fresh_room.host_id != user.id or not fresh_membership or fresh_membership.role != "host":
+                    await manager.send_json(websocket, {"type": "queue_error", "message": "Somente o anfitrião atual pode controlar o avanço automático."})
+                    continue
+                if msg_type == "queue_autoadvance_start":
+                    media_id = data.get("mediaId")
+                    media = db.query(Media).filter(Media.id == media_id, Media.room_id == room.id).first() if isinstance(media_id, int) and not isinstance(media_id, bool) else None
+                    playback = db.query(PlaybackState).filter(PlaybackState.room_id == room.id).first()
+                    if not media or (playback and playback.media_id == media.id):
+                        continue
+                    await manager.broadcast_to_room(code, {
+                        "type": "queue_autoadvance_countdown",
+                        "mediaId": media.id,
+                        "title": media.title or "Próximo vídeo",
+                        "endsAt": int(time.time() * 1000) + 5000,
+                    })
+                else:
+                    await manager.broadcast_to_room(code, {"type": "queue_autoadvance_cancelled"})
                 continue
 
             if msg_type == "chat_typing":
