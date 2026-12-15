@@ -1,24 +1,28 @@
 <div align="center">
-  <img src="frontend/public/cinema-party-hero-v2.png" alt="Pessoas reunidas para assistir a um filme no LoveParty" width="100%" />
-  <h1>🍿 LoveParty</h1>
+  <img src="frontend/public/cinema-party-hero-v2.png" alt="Amigos em uma sessão de cinema do LoveParty" width="100%" />
+  <h1>LoveParty</h1>
   <p><strong>Assista junto. Sinta junto.</strong></p>
-  <p>Crie uma sala, convide seus amigos e acompanhe vídeos sincronizados com conversa e reações em tempo real.</p>
-  <p>
-    <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white" alt="React 18" />
-    <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5" />
-    <img src="https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-    <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
-  </p>
-  <p><a href="#o-que-ja-da-para-fazer">Recursos</a> · <a href="#rodar-localmente">Rodar localmente</a> · <a href="PLANO_EVOLUCAO.md">Plano de evolução</a></p>
+  <p>Escolham o próximo vídeo, deem play e comentem a mesma cena, mesmo a quilômetros de distância.</p>
+  <p><a href="#sessao">Uma sessão em três passos</a> · <a href="#local">Rodar localmente</a> · <a href="#testes">Testes</a> · <a href="https://lucasgdev-1.github.io/PartyLove-Project/">Privacidade</a></p>
 </div>
 
----
+<a id="sessao"></a>
+## Uma sessão em três passos
 
-## O que já dá para fazer
+| 01 · Abra a sala | 02 · Chame a turma | 03 · Aperte o play |
+| --- | --- | --- |
+| Escolha YouTube, Vimeo, um MP4 ou um vídeo do Drive. | Defina a privacidade e compartilhe o convite, o link ou o código. | Conversem pelo chat, reajam à cena e votem no próximo vídeo. |
 
-| 🍿 Assistir junto | 💬 Curtir em grupo | 🏠 Encontrar uma sala |
-|:---|:---|:---|
-| Reproduzir YouTube, Vimeo, MP4 direto e vídeos importados do Google Drive com controles sincronizados. Ao voltar ou reconectar, o player recupera o estado da sala. | Conversar em tempo real, mencionar participantes, usar emojis e enviar reações flutuantes sobre o vídeo. | Descobrir salas públicas, entrar por convite e acessar salas exclusivas para amigos. |
+**Chegou no meio do filme?** A sala mantém o estado da reprodução. Ao entrar ou reconectar, o player usa a posição e a pausa da sessão para retomar junto com o grupo.
+
+### LoveParty Connect · Em testes
+
+A extensão em desenvolvimento aproxima o LoveParty dos players de streaming. A proposta é vincular o vídeo que você já abriu, acompanhar a sessão e conversar sem trocar de aba. Cada pessoa precisa de acesso próprio ao conteúdo. A extensão ainda não está disponível na loja do Edge.
+
+> A versão de desenvolvimento do Connect está em validação separada. O guia abaixo descreve os recursos presentes na `main`.
+
+<details>
+<summary><strong>Explorar recursos da sala, da fila e do perfil</strong></summary>
 
 ### Recursos do produto
 
@@ -38,6 +42,8 @@
 
 > A integração com Google Drive depende de credenciais e de um worker configurados. A incorporação do Vimeo depende das permissões do próprio vídeo. Veja limites e próximas etapas no [plano de evolução](PLANO_EVOLUCAO.md).
 
+</details>
+
 ## Tecnologias
 
 | Camada | Tecnologias |
@@ -47,6 +53,7 @@
 | Persistência | SQLAlchemy, PostgreSQL e SQLite para desenvolvimento |
 | Vídeo | Players incorporados do YouTube e Vimeo, MP4 por URL direta e importação temporária opcional do Google Drive |
 
+<a id="local"></a>
 ## Rodar localmente
 
 ### 1. API e banco de dados
@@ -104,10 +111,12 @@ docker compose exec backend python -m unittest discover -s tests
 
 ## Documentação
 
+- [Política de privacidade do LoveParty e Connect](https://lucasgdev-1.github.io/PartyLove-Project/) · [Fonte da página](docs/index.html)
+
 - [Plano de evolução](PLANO_EVOLUCAO.md) — entregas existentes, prioridades e ideias futuras.
 - [Histórico de alterações](CHANGELOG.md).
 - [API local](http://localhost:8000/docs) — disponível depois de iniciar o backend.
 
 <div align="center">
-  <sub>Feito para transformar o “vamos assistir?” em uma sessão compartilhada. 💜</sub>
+  <sub>LoveParty · JogaeStudio</sub>
 </div>
